@@ -1,0 +1,17 @@
+{
+  "name": "@mall/config",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Environment configuration validated with Zod at startup",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "scripts": {
+    "build": "tsc -b tsconfig.build.json"
+  },
+  "files": [
+    "dist"
+  ],
+  "dependencies": {
+    "zod": "^4.6.7"
+  }
+}

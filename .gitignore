@@ -13,3 +13,5 @@ keys/
 .idea/
 .vscode/*
 !.vscode/extensions.json
+
+apps/*/src/infra/prisma/generated/

@@ -30,6 +30,7 @@ export default defineConfig(
     'reports/',
     '.stryker-tmp/',
     '**/__fixtures__/',
+    '**/infra/prisma/generated/',
   ]),
   js.configs.recommended,
   tseslint.configs.strictTypeChecked,
@@ -47,6 +48,10 @@ export default defineConfig(
       '@typescript-eslint/consistent-type-imports': 'error',
       'import-x/no-extraneous-dependencies': 'error',
       'import-x/no-relative-packages': 'error',
+      // Nest modules are empty classes carrying a decorator.
+      '@typescript-eslint/no-extraneous-class': ['error', { allowWithDecorator: true }],
+      // Nest types its option bags as classes, so every object literal passed to it is flagged.
+      '@typescript-eslint/no-unsafe-class-instance-assignment': 'off',
     },
   },
   {
@@ -130,6 +135,12 @@ export default defineConfig(
       'jest/valid-expect': ['error', { alwaysAwait: true }],
       'jest/unbound-method': 'error',
       '@typescript-eslint/unbound-method': 'off',
+      // supertest types response bodies and the Nest HTTP server as `any`; assertions on them are
+      // what the tests are for.
+      '@typescript-eslint/no-unsafe-argument': 'off',
+      '@typescript-eslint/no-unsafe-assignment': 'off',
+      '@typescript-eslint/no-unsafe-member-access': 'off',
+      '@typescript-eslint/no-unsafe-call': 'off',
     },
   },
   prettier,

@@ -14,9 +14,14 @@ module.exports = createJestConfig('unit', {
     '!libs/testing/src/containers/start-*.ts',
     '!scripts/setup.ts',
     '!scripts/requirements/check.ts',
+    '!apps/*/src/seed.ts',
+    // Adapters are tested against real infrastructure by the integration tests.
+    '!apps/*/src/infra/**',
   ],
   coverageReporters: ['text-summary', 'lcov'],
   coverageThreshold: {
     global: { branches: 80, functions: 80, lines: 80, statements: 80 },
+    './apps/identity/src/domain/': { branches: 90, functions: 90, lines: 90, statements: 90 },
+    './apps/identity/src/application/': { branches: 90, functions: 90, lines: 90, statements: 90 },
   },
 });

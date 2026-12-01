@@ -26,7 +26,11 @@ function createJestConfig(kind, overrides = {}) {
     modulePathIgnorePatterns: ['<rootDir>/.stryker-tmp/', '<rootDir>/reports/', '/dist/'],
     moduleFileExtensions: ['ts', 'js', 'json'],
     transform: { '^.+\\.ts$': swcTransform },
-    moduleNameMapper: { '^@mall/([^/]+)$': '<rootDir>/libs/$1/src' },
+    moduleNameMapper: {
+      '^@mall/([^/]+)$': '<rootDir>/libs/$1/src',
+      // Generated code (the Prisma client) imports its siblings with the .js extension of the build.
+      '^(\\.{1,2}/.*)\\.js$': '$1',
+    },
     randomize: true,
     errorOnDeprecated: true,
     clearMocks: true,
