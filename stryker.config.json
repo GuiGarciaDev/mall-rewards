@@ -1,0 +1,33 @@
+{
+  "$schema": "./node_modules/@stryker-mutator/core/schema/stryker-schema.json",
+  "packageManager": "npm",
+  "testRunner": "jest",
+  "jest": {
+    "configFile": "jest.unit.config.js",
+    "enableFindRelatedTests": true
+  },
+  "checkers": ["typescript"],
+  "tsconfigFile": "tsconfig.json",
+  "coverageAnalysis": "perTest",
+  "mutate": [
+    "libs/*/src/**/*.ts",
+    "apps/*/src/domain/**/*.ts",
+    "apps/*/src/application/**/*.ts",
+    "scripts/requirements/requirements.ts",
+    "!**/*.spec.ts",
+    "!**/*.int-spec.ts",
+    "!**/*.e2e-spec.ts",
+    "!**/index.ts",
+    "!libs/testing/src/containers/start-*.ts"
+  ],
+  "ignorePatterns": ["docs", ".github", "reports", "coverage", "**/dist"],
+  "thresholds": {
+    "high": 90,
+    "low": 80,
+    "break": 80
+  },
+  "reporters": ["clear-text", "progress", "html"],
+  "htmlReporter": {
+    "fileName": "reports/mutation/index.html"
+  }
+}

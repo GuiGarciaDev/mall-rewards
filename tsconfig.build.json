@@ -1,0 +1,11 @@
+{
+  "files": [],
+  "references": [
+    {
+      "path": "libs/kernel/tsconfig.build.json"
+    },
+    {
+      "path": "libs/testing/tsconfig.build.json"
+    }
+  ]
+}

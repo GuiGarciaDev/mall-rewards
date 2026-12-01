@@ -1,0 +1,43 @@
+# Mall Rewards
+
+Loyalty platform for shopping malls built as NestJS/TypeScript microservices in an npm workspaces monorepo. Portfolio project: runs locally with Docker, no external accounts and no production deploy.
+
+- Requirements: `docs/requirements.md` (IDs such as `FR-PU08`)
+- Phased plan: `docs/implementation-plan.md`
+- Decisions: `docs/adr/`
+- Report for each phase: `docs/phases/phase-NN-name/README.md`
+
+## Code conventions
+
+- Everything in the repository is in English: code, names, commit messages and documentation.
+- No unnecessary comments. Only comment the _why_ of something non-obvious; never describe what the code does.
+- Clean Architecture per service: `src/domain`, `src/application`, `src/infra`. The domain does not import NestJS, Prisma, Mongoose or messaging libraries.
+- No service accesses another service's database. Data from another context arrives through events or APIs.
+- Message contracts only in `libs/contracts`. Business rules never go into `libs/`.
+- Money in cents (integer); integer points; dates in UTC.
+- `Clock` and `IdGenerator` are always injected, never `new Date()` or `randomUUID()` directly in the domain or application layers.
+
+## Tests
+
+Follow the "Testing strategy against false positives" section of the plan. In short:
+
+- Tests ship in the same PR as the code. A test name starts with the requirement ID when it covers one.
+- Suffixes: `*.spec.ts` (unit), `*.int-spec.ts` (integration with Testcontainers), `*.e2e-spec.ts` (full stack).
+- Mock only ports, only in unit tests. Integration uses real infrastructure.
+- Assert observable state (database, queue, full response); `toHaveBeenCalled` never on its own.
+- No `sleep`: use `eventually` from `libs/testing`.
+- Boundaries tested on both sides; concurrency tested with real simultaneous requests.
+- Every new test must be seen failing before it passes.
+
+## Commands
+
+- Always run tests through the scripts (`npm run test:unit`, `test:int`, `test:e2e`), never with `npx jest` directly: the scripts pass `--experimental-vm-modules`, without which the MongoDB driver fails inside Jest (ADR 0005).
+- `npm run setup` brings up the local infrastructure; `test:e2e` depends on it.
+- `npm run test:mutation` runs Stryker without the incremental cache.
+- `npm run req:check` checks that the IDs declared in the phase READMEs have tests.
+- Before finishing a phase: `format:check`, `lint`, `typecheck`, `build`, the three test levels, `test:mutation` and `req:check`.
+
+## Workflow
+
+- Gitflow: `feature/phase-NN-name` → PR into `develop`. Conventional Commits.
+- A phase is only finished when the plan's definition of done is met and the phase README is written.
