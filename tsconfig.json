@@ -1,0 +1,14 @@
+{
+  "extends": "./tsconfig.base.json",
+  "compilerOptions": {
+    "noEmit": true
+  },
+  "include": [
+    "apps/**/*.ts",
+    "libs/**/*.ts",
+    "scripts/**/*.ts",
+    "tooling/**/*.ts",
+    "infra/**/*.ts"
+  ],
+  "exclude": ["**/node_modules", "**/dist", "**/__fixtures__"]
+}
