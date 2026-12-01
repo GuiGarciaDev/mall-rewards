@@ -1,0 +1,15 @@
+node_modules/
+dist/
+coverage/
+reports/
+.stryker-tmp/
+*.tsbuildinfo
+*.log
+.env
+.env.*
+!.env.example
+keys/
+.DS_Store
+.idea/
+.vscode/*
+!.vscode/extensions.json
