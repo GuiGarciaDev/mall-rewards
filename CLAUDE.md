@@ -32,7 +32,9 @@ Follow the "Testing strategy against false positives" section of the plan. In sh
 ## Commands
 
 - Always run tests through the scripts (`npm run test:unit`, `test:int`, `test:e2e`), never with `npx jest` directly: the scripts pass `--experimental-vm-modules`, without which the MongoDB driver fails inside Jest (ADR 0005).
-- `npm run setup` brings up the local infrastructure; `test:e2e` depends on it.
+- `npm run setup` brings up the local infrastructure, generates the Identity signing key, applies the migrations and seeds the admin; `test:e2e` depends on it.
+- The Prisma client is generated on `npm install` (`npm run prisma:generate`) into `apps/*/src/infra/prisma/generated`, which is not versioned.
+- Services: `npm run build` then `npm run identity:start` (reads `.env`). Nest needs decorator metadata, so services do not run through `tsx`.
 - `npm run test:mutation` runs Stryker without the incremental cache.
 - `npm run req:check` checks that the IDs declared in the phase READMEs have tests.
 - Before finishing a phase: `format:check`, `lint`, `typecheck`, `build`, the three test levels, `test:mutation` and `req:check`.

@@ -25,8 +25,9 @@ Prerequisites: Node.js 26, npm 11 and Docker.
 
 ```bash
 npm install
-npm run setup
+npm run setup           # infrastructure, signing key, migrations and the admin user
 npm test
+npm run build && npm run identity:start   # Identity on http://localhost:3001 (OpenAPI at /docs)
 ```
 
 ## Documentation
@@ -34,4 +35,6 @@ npm test
 - [Requirements](docs/requirements.md)
 - [Implementation plan](docs/implementation-plan.md)
 - [Architecture decision records (ADRs)](docs/adr)
-- Phase reports: [Phase 00 — Foundation](docs/phases/phase-00-foundation/README.md)
+- Phase reports:
+  - [Phase 00 — Foundation](docs/phases/phase-00-foundation/README.md)
+  - [Phase 01 — Identity and cross-cutting libraries](docs/phases/phase-01-identity/README.md)

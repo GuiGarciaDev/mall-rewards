@@ -1,0 +1,23 @@
+{
+  "name": "@mall/logger",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Structured JSON logging with correlation ids and redaction",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "scripts": {
+    "build": "tsc -b tsconfig.build.json"
+  },
+  "files": [
+    "dist"
+  ],
+  "dependencies": {
+    "@nestjs/common": "^11.2.12",
+    "pino": "^10.4.0",
+    "reflect-metadata": "^0.2.2",
+    "rxjs": "^7.8.2"
+  },
+  "devDependencies": {
+    "@mall/testing": "^0.0.0"
+  }
+}
