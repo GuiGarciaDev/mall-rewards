@@ -1,0 +1,14 @@
+{
+  "name": "@mall/kernel",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Framework-free building blocks shared by every service",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "scripts": {
+    "build": "tsc -b tsconfig.build.json"
+  },
+  "files": [
+    "dist"
+  ]
+}
