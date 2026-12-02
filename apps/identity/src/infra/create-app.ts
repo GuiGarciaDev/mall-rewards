@@ -8,7 +8,7 @@ import type { IdentityConfig } from './config';
 import { Argon2PasswordHasher } from './crypto/crypto-adapters';
 import { mapIdentityError } from './http/error-mapper';
 import { type IdentityInfrastructure, IdentityModule } from './identity.module';
-import { loadSigningKey } from './jwt/signing-key';
+import { signingKeyFromPem } from './jwt/signing-key';
 import { createPrismaClient } from './prisma/create-prisma-client';
 
 export type InfrastructureOverrides = Partial<Omit<IdentityInfrastructure, 'config'>>;
@@ -26,7 +26,7 @@ export async function createIdentityApp(
     clock: overrides.clock ?? new SystemClock(),
     prisma: overrides.prisma ?? createPrismaClient(config.databaseUrl),
     redis: overrides.redis ?? new Redis(config.redisUrl, { lazyConnect: false }),
-    signingKey: overrides.signingKey ?? (await loadSigningKey(config.jwt.privateKeyPath)),
+    signingKey: overrides.signingKey ?? (await signingKeyFromPem(config.jwt.privateKeyPem)),
     passwordHasher: overrides.passwordHasher ?? new Argon2PasswordHasher(),
   };
 

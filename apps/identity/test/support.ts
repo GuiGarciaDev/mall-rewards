@@ -95,7 +95,9 @@ export function testConfig(databaseUrl: string, redisUrl: string): IdentityConfi
   return loadIdentityConfig({
     IDENTITY_DATABASE_URL: databaseUrl,
     REDIS_URL: redisUrl,
-    IDENTITY_JWT_PRIVATE_KEY_PATH: 'unused-the-key-is-injected',
+    IDENTITY_JWT_PRIVATE_KEY: Buffer.from(
+      '-----BEGIN PRIVATE KEY-----\nunused, the key is injected\n-----END PRIVATE KEY-----\n',
+    ).toString('base64'),
     LOG_LEVEL: 'silent',
   });
 }

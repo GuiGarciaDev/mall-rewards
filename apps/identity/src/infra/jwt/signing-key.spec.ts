@@ -1,11 +1,8 @@
 import { FixedClock, SequentialIdGenerator } from '@mall/testing';
 import { createLocalJWKSet, jwtVerify } from 'jose';
 import { createHash, generateKeyPairSync } from 'node:crypto';
-import { mkdtempSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import path from 'node:path';
 import { JoseAccessTokenIssuer } from './jose-access-token-issuer';
-import { jwksOf, loadSigningKey, signingKeyFromPem } from './signing-key';
+import { jwksOf, signingKeyFromPem } from './signing-key';
 
 function pem(type: 'rsa' | 'ec', format: 'pkcs8' | 'pkcs1' = 'pkcs8'): string {
   const pair =
@@ -61,16 +58,6 @@ describe('signing key', () => {
     await expect(signingKeyFromPem(pem('ec'))).rejects.toThrow(
       'The JWT signing key must be an RSA private key.',
     );
-  });
-
-  it('loads the key from a file', async () => {
-    const directory = mkdtempSync(path.join(tmpdir(), 'identity-key-'));
-    const file = path.join(directory, 'jwt-private.pem');
-    writeFileSync(file, rsaPem);
-
-    const fromFile = await loadSigningKey(file);
-
-    expect(fromFile.kid).toBe((await signingKeyFromPem(rsaPem)).kid);
   });
 
   it('FR-ID03: issues RS256 tokens with the kid, claims and expiry verifiable through the JWKS', async () => {

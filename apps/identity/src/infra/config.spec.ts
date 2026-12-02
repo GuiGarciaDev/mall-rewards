@@ -1,10 +1,12 @@
 import { ConfigValidationError } from '@mall/config';
 import { loadIdentityConfig } from './config';
 
+const pem = '-----BEGIN PRIVATE KEY-----\nMIIB\n-----END PRIVATE KEY-----\n';
+
 const required = {
   IDENTITY_DATABASE_URL: 'postgresql://identity:secret@127.0.0.1:5432/identity',
   REDIS_URL: 'redis://:secret@127.0.0.1:6379',
-  IDENTITY_JWT_PRIVATE_KEY_PATH: 'keys/identity/jwt-private.pem',
+  IDENTITY_JWT_PRIVATE_KEY: Buffer.from(pem).toString('base64'),
 };
 
 describe('loadIdentityConfig', () => {
@@ -15,7 +17,7 @@ describe('loadIdentityConfig', () => {
       redisUrl: required.REDIS_URL,
       logLevel: 'info',
       jwt: {
-        privateKeyPath: required.IDENTITY_JWT_PRIVATE_KEY_PATH,
+        privateKeyPem: pem,
         issuer: 'mall-rewards-identity',
         audience: 'mall-rewards',
         accessTokenTtlSeconds: 900,
@@ -46,7 +48,7 @@ describe('loadIdentityConfig', () => {
   it('NFR-G14: fails fast naming every missing variable', () => {
     expect(() => loadIdentityConfig({})).toThrow(ConfigValidationError);
     expect(() => loadIdentityConfig({})).toThrow(
-      /IDENTITY_DATABASE_URL[\s\S]*REDIS_URL[\s\S]*IDENTITY_JWT_PRIVATE_KEY_PATH/,
+      /IDENTITY_DATABASE_URL[\s\S]*REDIS_URL[\s\S]*IDENTITY_JWT_PRIVATE_KEY/,
     );
   });
 
@@ -58,7 +60,12 @@ describe('loadIdentityConfig', () => {
     ['a zero token TTL', { ACCESS_TOKEN_TTL_SECONDS: '0' }],
     ['a fractional token TTL', { REFRESH_TOKEN_TTL_SECONDS: '1.5' }],
     ['an unknown log level', { LOG_LEVEL: 'verbose' }],
-    ['an empty key path', { IDENTITY_JWT_PRIVATE_KEY_PATH: '' }],
+    ['an empty signing key', { IDENTITY_JWT_PRIVATE_KEY: '' }],
+    ['a signing key that is not base64', { IDENTITY_JWT_PRIVATE_KEY: pem }],
+    [
+      'a base64 value that is not a PEM private key',
+      { IDENTITY_JWT_PRIVATE_KEY: Buffer.from('-----BEGIN PUBLIC KEY-----').toString('base64') },
+    ],
   ])('NFR-G14: rejects %s', (_case, override) => {
     expect(() => loadIdentityConfig({ ...required, ...override })).toThrow(ConfigValidationError);
   });
