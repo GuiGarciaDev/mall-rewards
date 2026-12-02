@@ -45,8 +45,8 @@ describe('gateway against real upstreams and Redis', () => {
     infrastructure: Parameters<typeof startGateway>[1] = {},
   ): Promise<string> {
     const started = await startGateway(testConfig(env(overrides)), {
-      redis: await connectGatewayRedis(redisUrl),
       ...infrastructure,
+      redis: infrastructure.redis ?? (await connectGatewayRedis(redisUrl)),
     });
     extraApps.push(started.app);
     return started.url;
