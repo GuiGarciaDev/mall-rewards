@@ -114,6 +114,8 @@ Independent proofs: the tokens of the integration tests are signed with `jose` d
 - A key file mounted into a non-root container is unreadable on Linux when the host uid differs, as on the CI runner; the key moved to an environment variable.
 - The generated Prisma client imported `.ts` files inside the image build (see above).
 - `expiresIn` rounding in Identity (see above).
+- The integration job of the first CI run passed every test and then never exited. CI runners have 2 vCPUs, so Jest runs every suite in its own process, and a Redis connection a test helper opened and then replaced was never closed; on a developer machine each suite runs in a worker that Jest kills at the end, which hid it. The helper was fixed and every CI job now has `timeout-minutes`.
+- Mutation testing took 27 minutes in CI (one test runner on 2 vCPUs, with 171 static mutants taking 75% of the time). Pull requests now run it incrementally, reusing the results of the branch or of `develop`; pushes to `develop` and `main` run every mutant. `ignoreStatic` was rejected: the static mutants are the route table and the limits, exactly what must stay tested.
 - Stryker found the half-open check in `CircuitBreaker.recordFailure` redundant (the failure count is only reset by a success, so a failed probe is always past the threshold) and the Bearer regex anchors untested; the check was removed and two cases were added.
 
 ## Known limitations and next steps

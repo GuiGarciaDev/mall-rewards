@@ -15,6 +15,7 @@ permissions:
 jobs:
   quality:
     name: Lint, types and unit tests
+    timeout-minutes: 15
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
@@ -38,6 +39,7 @@ jobs:
 
   integration:
     name: Integration tests
+    timeout-minutes: 15
     needs: quality
     runs-on: ubuntu-latest
     steps:
@@ -51,6 +53,7 @@ jobs:
 
   e2e:
     name: End-to-end tests
+    timeout-minutes: 20
     needs: quality
     runs-on: ubuntu-latest
     steps:
@@ -69,6 +72,7 @@ jobs:
 
   mutation:
     name: Mutation tests
+    timeout-minutes: 45
     needs: quality
     runs-on: ubuntu-latest
     steps:
@@ -78,7 +82,24 @@ jobs:
           node-version-file: .nvmrc
           cache: npm
       - run: npm ci
-      - run: npm run test:mutation
+      # Pull requests only test the mutants whose code or tests changed since the last run of the
+      # branch, or of develop; pushes to develop and main run every mutant and refresh that baseline.
+      - uses: actions/cache/restore@v4
+        with:
+          path: reports/stryker-incremental.json
+          key: stryker-incremental-${{ github.head_ref || github.ref_name }}-${{ github.sha }}
+          restore-keys: |
+            stryker-incremental-${{ github.head_ref || github.ref_name }}-
+            stryker-incremental-develop-
+      - if: github.event_name == 'pull_request'
+        run: npm run test:mutation -- --incremental
+      - if: github.event_name != 'pull_request'
+        run: npm run test:mutation -- --incremental --force
+      - if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: reports/stryker-incremental.json
+          key: stryker-incremental-${{ github.head_ref || github.ref_name }}-${{ github.sha }}
       - if: always()
         uses: actions/upload-artifact@v5
         with:
