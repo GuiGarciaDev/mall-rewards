@@ -2,6 +2,7 @@ import { type ArgumentsHost, Catch, type ExceptionFilter, HttpException } from '
 import { currentCorrelationId, type Logger } from '@mall/logger';
 import type { Request, Response } from 'express';
 import { PROBLEM_CONTENT_TYPE, type ProblemDetails, titleFor } from './problem-details';
+import { ProblemException } from './problem-exception';
 import { ValidationFailedException } from './validation';
 
 export type ErrorMapper = (error: unknown) => HttpException | undefined;
@@ -20,14 +21,23 @@ export class ProblemDetailsFilter implements ExceptionFilter {
     const request = http.getRequest<Request>();
     const response = http.getResponse<Response>();
 
-    const problem = this.toProblem(this.mapError(exception) ?? exception);
+    const mapped = this.mapError(exception) ?? exception;
+    const problem = this.toProblem(mapped);
     problem.instance = request.path;
     const correlationId = currentCorrelationId();
     if (correlationId !== undefined) {
       problem.correlationId = correlationId;
     }
 
-    if (problem.status >= 500) {
+    if (mapped instanceof ProblemException) {
+      response.set(mapped.headers);
+      if (problem.status >= 500) {
+        this.logger.warn(
+          { status: problem.status, detail: mapped.detail, path: request.path },
+          'request rejected',
+        );
+      }
+    } else if (problem.status >= 500) {
       this.logger.error({ err: exception, path: request.path }, 'request failed');
     }
 
@@ -35,6 +45,10 @@ export class ProblemDetailsFilter implements ExceptionFilter {
   }
 
   private toProblem(exception: unknown): ProblemDetails {
+    if (exception instanceof ProblemException) {
+      const status = exception.getStatus();
+      return { type: 'about:blank', title: titleFor(status), status, detail: exception.detail };
+    }
     if (exception instanceof HttpException) {
       return this.fromHttpException(exception);
     }

@@ -14,13 +14,19 @@ import type { Response } from 'express';
 
 export interface HealthIndicator {
   readonly name: string;
+  /**
+   * A non-critical dependency is reported but does not make the service unready: the service keeps
+   * working without it, and taking it out of the load balancer would cause the outage it avoids.
+   * Defaults to true.
+   */
+  readonly critical?: boolean;
   check(): Promise<void>;
 }
 
 export type HealthStatus = 'up' | 'down';
 
 export interface ReadinessReport {
-  status: 'ok' | 'error';
+  status: 'ok' | 'degraded' | 'error';
   checks: Record<string, HealthStatus>;
 }
 
@@ -45,8 +51,14 @@ export async function checkReadiness(
     }),
   );
 
+  const isDown = (index: number) => results[index]?.[1] === 'down';
+  const criticalDown = indicators.some(
+    (indicator, index) => indicator.critical !== false && isDown(index),
+  );
+  const anyDown = indicators.some((_indicator, index) => isDown(index));
+
   return {
-    status: results.every(([, status]) => status === 'up') ? 'ok' : 'error',
+    status: criticalDown ? 'error' : anyDown ? 'degraded' : 'ok',
     checks: Object.fromEntries(results),
   };
 }
@@ -85,7 +97,7 @@ export class HealthController {
     const report = await checkReadiness(this.indicators, this.timeoutMs, (name, error) => {
       this.logger.warn({ check: name, err: error }, 'readiness check failed');
     });
-    response.status(report.status === 'ok' ? 200 : 503);
+    response.status(report.status === 'error' ? 503 : 200);
     return report;
   }
 }
