@@ -12,6 +12,7 @@ Loyalty platform for shopping malls built as NestJS/TypeScript microservices in 
 - Everything in the repository is in English: code, names, commit messages and documentation.
 - No unnecessary comments. Only comment the _why_ of something non-obvious; never describe what the code does.
 - Clean Architecture per service: `src/domain`, `src/application`, `src/infra`. The domain does not import NestJS, Prisma, Mongoose or messaging libraries.
+- Each service has a multi-stage `apps/<service>/Dockerfile` (non-root, healthcheck); a new workspace must be added to the `manifests` stage of every Dockerfile (ADR 0010).
 - No service accesses another service's database. Data from another context arrives through events or APIs.
 - Message contracts only in `libs/contracts`. Business rules never go into `libs/`.
 - Money in cents (integer); integer points; dates in UTC.
@@ -32,9 +33,9 @@ Follow the "Testing strategy against false positives" section of the plan. In sh
 ## Commands
 
 - Always run tests through the scripts (`npm run test:unit`, `test:int`, `test:e2e`), never with `npx jest` directly: the scripts pass `--experimental-vm-modules`, without which the MongoDB driver fails inside Jest (ADR 0005).
-- `npm run setup` brings up the local infrastructure, generates the Identity signing key, applies the migrations and seeds the admin; `test:e2e` depends on it.
+- `npm run setup` brings up the local infrastructure, generates the Identity signing key into `.env`, applies the migrations, seeds the admin, then builds and starts `identity` and `gateway` in compose (gateway on `127.0.0.1:8080`); `test:e2e` depends on it. `npm run infra:up` starts the infrastructure alone.
 - The Prisma client is generated on `npm install` (`npm run prisma:generate`) into `apps/*/src/infra/prisma/generated`, which is not versioned.
-- Services: `npm run build` then `npm run identity:start` (reads `.env`). Nest needs decorator metadata, so services do not run through `tsx`.
+- Services on the host: `npm run infra:up`, `npm run build`, then `npm run identity:start` / `gateway:start` (read `.env`). Nest needs decorator metadata, so services do not run through `tsx`.
 - `npm run test:mutation` runs Stryker without the incremental cache.
 - `npm run req:check` checks that the IDs declared in the phase READMEs have tests.
 - Before finishing a phase: `format:check`, `lint`, `typecheck`, `build`, the three test levels, `test:mutation` and `req:check`.
