@@ -118,8 +118,10 @@ export class AuthController {
       accessToken: pair.accessToken,
       refreshToken: pair.refreshToken,
       tokenType: 'Bearer',
-      expiresIn: Math.round((pair.accessTokenExpiresAt.getTime() - now) / 1000),
-      refreshExpiresIn: Math.round((pair.refreshTokenExpiresAt.getTime() - now) / 1000),
+      // JWT expiries are whole seconds counted from the truncated issue time, so the time left is
+      // up to a second short of the TTL; rounding up reports the lifetime the token was issued with.
+      expiresIn: Math.ceil((pair.accessTokenExpiresAt.getTime() - now) / 1000),
+      refreshExpiresIn: Math.ceil((pair.refreshTokenExpiresAt.getTime() - now) / 1000),
     };
   }
 }
