@@ -72,6 +72,45 @@ services:
       retries: 20
       start_period: 20s
 
+  # Application services: no published ports, reachable only through the gateway.
+  identity:
+    build:
+      context: .
+      dockerfile: apps/identity/Dockerfile
+    image: mall-rewards/identity:local
+    environment:
+      IDENTITY_DATABASE_URL: postgresql://identity:${IDENTITY_DB_PASSWORD}@postgres:5432/identity
+      REDIS_URL: redis://:${REDIS_PASSWORD}@redis:6379
+      IDENTITY_JWT_PRIVATE_KEY: ${IDENTITY_JWT_PRIVATE_KEY:?run npm run setup to generate the signing key}
+      JWT_ISSUER: ${JWT_ISSUER}
+      JWT_AUDIENCE: ${JWT_AUDIENCE}
+      LOG_LEVEL: ${LOG_LEVEL}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  gateway:
+    build:
+      context: .
+      dockerfile: apps/gateway/Dockerfile
+    image: mall-rewards/gateway:local
+    environment:
+      REDIS_URL: redis://:${REDIS_PASSWORD}@redis:6379
+      IDENTITY_URL: http://identity:3001
+      JWT_ISSUER: ${JWT_ISSUER}
+      JWT_AUDIENCE: ${JWT_AUDIENCE}
+      GATEWAY_CORS_ORIGINS: ${GATEWAY_CORS_ORIGINS}
+      LOG_LEVEL: ${LOG_LEVEL}
+    ports:
+      - '127.0.0.1:${GATEWAY_PUBLISHED_PORT}:3000'
+    depends_on:
+      identity:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
 volumes:
   postgres-data:
   mongo-data:
