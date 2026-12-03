@@ -74,7 +74,7 @@ Every test that covers a requirement carries the ID in its name: `it('FR-PU06: r
 
 - **NFR-GW01** Redis rate limit: 100 req/min per user; 10 req/min per IP on `/auth/login`. 429 with `Retry-After`.
 - **NFR-GW02** 5s timeout per upstream and a circuit breaker per service (503 when open).
-- **NFR-GW03** The only service with a published port.
+- **NFR-GW03** No application service publishes a port: the gateway is reached only through the edge proxy, the only container with published ports (NFR-G28).
 - **NFR-GW04** Helmet, restricted CORS, 1 MB maximum payload.
 - **NFR-GW05** Proxy overhead p95 < 20 ms.
 - **NFR-GW06** The client IP used by the rate limit comes from `X-Forwarded-For` only through the configured trusted proxies; any other value of the header is ignored.

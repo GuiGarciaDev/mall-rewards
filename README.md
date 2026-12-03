@@ -39,3 +39,4 @@ curl --cacert keys/edge/ca.crt https://127.0.0.1:8443/.well-known/jwks.json   # 
   - [Phase 00 — Foundation](docs/phases/phase-00-foundation/README.md)
   - [Phase 01 — Identity and cross-cutting libraries](docs/phases/phase-01-identity/README.md)
   - [Phase 02 — Gateway](docs/phases/phase-02-gateway/README.md)
+  - [Phase 02A — Edge and network hardening](docs/phases/phase-02a-edge-hardening/README.md)

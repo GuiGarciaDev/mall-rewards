@@ -42,7 +42,7 @@ function resolvesFrom(network: string, host: string): boolean {
 }
 
 function docker(...args: string[]): string {
-  const result = spawnSync('docker', args, { cwd: root, encoding: 'utf8', timeout: 60_000 });
+  const result = spawnSync('docker', args, { cwd: root, encoding: 'utf8', timeout: 120_000 });
   if (result.status !== 0) {
     throw new Error(`docker ${args.join(' ')} failed:\n${result.stderr}`);
   }
@@ -141,7 +141,11 @@ describe('application containers started by npm run setup', () => {
     expect(state(job, 'ExitCode')).toBe('0');
   });
 
-  it('NFR-G30: identity started only after the migrations and the admin seed finished', () => {
+  it('NFR-G30: identity starts only after the migration and seed jobs finish', () => {
+    // A fresh identity container: compose runs both jobs again first, so the order observed
+    // here does not depend on what was started by hand before.
+    docker('compose', 'rm', '--stop', '--force', 'identity');
+    docker('compose', 'up', '--detach', '--wait', 'identity');
     const started = Date.parse(state('identity', 'StartedAt'));
 
     expect(Date.parse(state('identity-migrate', 'FinishedAt'))).toBeLessThan(started);
