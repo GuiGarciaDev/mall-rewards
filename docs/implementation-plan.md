@@ -158,10 +158,10 @@ The project runs only locally, but it is built as if it were going to be deploye
 | 3   | Without Redis the rate limit disappears, and a Redis that hangs adds 500 ms to every request               | Per-instance in-memory fallback limiter behind a circuit breaker                                                                     | 2A       | NFR-GW07               |
 | 3b  | Sessions and rate limit counters share one Redis, so a flood of rate limit keys can evict sessions         | One Redis per service: the gateway's is bounded and evicts by TTL, Identity's never evicts                                           | 2A       | NFR-G31                |
 | 4   | One audience for every service                                                                             | Kept on purpose, with the condition that would change it recorded                                                                    | 2A (ADR) | —                      |
-| 5   | Whoever reads `.env` can mint tokens, and the key cannot be rotated                                        | Key rotation with active and retired keys in the JWKS, rotation script, runbook for rotation and compromise                          | 2B       | NFR-ID06               |
+| 5   | Whoever reads `.env` can mint tokens, and the key cannot be rotated                                        | Key rotation with active, next and retired keys in the JWKS, rotation script, runbook for rotation and compromise                    | 2B       | NFR-ID06               |
 | 6   | A stolen refresh token keeps a session alive while the real user stays away                                | Absolute session lifetime; the user lists and revokes sessions                                                                       | 2B       | NFR-ID07, FR-ID14      |
 | 7   | An access token stays valid for up to 15 minutes after logout, reuse detection or logout from all sessions | `sid` claim; Identity publishes revocations; the gateway keeps a denylist fed by those events                                        | 4        | FR-ID15, NFR-GW08      |
-| 8   | The FR-ID11 lockout lets anyone lock a victim out by failing five logins on purpose                        | Progressive delay per account instead of a lockout (candidate, not yet a requirement)                                                | 2B       | FR-ID11 (revision)     |
+| 8   | The FR-ID11 lockout lets anyone lock a victim out by failing five logins on purpose                        | Progressive delay per login email instead of a lockout                                                                               | 2B       | FR-ID11 (revised)      |
 
 ---
 
@@ -206,27 +206,29 @@ The project runs only locally, but it is built as if it were going to be deploye
 
 ## Phase 2B — Sessions and signing keys
 
-**Scope:** NFR-ID06, NFR-ID07, FR-ID14.
+**Scope:** NFR-ID06, NFR-ID07, FR-ID14 · FR-ID11 revised (progressive delay instead of the lockout) · the `sid` claim of FR-ID15, which the sessions API needs; Phase 4 delivers the rest of FR-ID15.
 
 **Deliverables**
 
-- **Key rotation:** Identity signs with the active key and publishes it with the retired keys (`IDENTITY_JWT_RETIRED_PUBLIC_KEYS`, a JWKS in base64). `npm run identity:rotate-key` moves the active key to the retired set and generates a new one; a retired key is dropped once access token TTL + JWKS cache time have passed.
-- **Runbooks:** `docs/runbooks/signing-key-rotation.md` (planned rotation) and `docs/runbooks/signing-key-compromise.md` (rotate without keeping the old key, revoke every session, expected impact: every user signs in again).
+- **Key rotation:** Identity signs with the active key and publishes it with the next key (`IDENTITY_JWT_NEXT_PRIVATE_KEY`, published before it signs anything, so every verifier already caches it when it turns active) and the retired keys (`IDENTITY_JWT_RETIRED_PUBLIC_KEYS`, a JWKS in base64 with the retirement time). `npm run identity:rotate-key` makes the next key active, generates a new next key and retires the old active key; a retired key is dropped once access token TTL + JWKS cache time have passed, by Identity at runtime and from `.env` by the next rotation. Relying on jose refetching the JWKS on an unknown `kid` alone was rejected: within its 30 s cooldown a verifier would reject the new tokens.
+- **Runbooks:** `docs/runbooks/signing-key-rotation.md` (planned rotation) and `docs/runbooks/signing-key-compromise.md` (`--discard-current` drops every key, `revoke-all-sessions.js` ends every session, the gateway restarts to drop its cached JWKS; expected impact: every user signs in again).
 - **Absolute session lifetime:** each family records when the session started; a refresh after 30 days fails even if the last refresh token is still valid, and the Redis TTL never goes past that limit.
-- **Sessions API:** `GET /auth/sessions` (id, created at, last used at, user agent, current session flag) and `DELETE /auth/sessions/{id}`, only for the caller's own sessions. Session metadata lives in the family hash and expires with it.
-- **ADR:** rotation procedure and why refresh token binding (DPoP) was not adopted: it needs client-side key management that no client of this project has.
+- **Sessions API:** `GET /auth/sessions` (id, created at, last used at, user agent, current session flag) and `DELETE /auth/sessions/{id}`, only for the caller's own sessions. Session metadata lives in the family hash and expires with it. The session id is separate from the refresh token family id and travels in the access token as `sid`, which tells the current session apart.
+- **Progressive login delay** (FR-ID11 revised, risk 8): replaces the lockout. Per login email, whether or not it has an account: three failures are free, then the next attempt waits 1 s, 2 s, 4 s … up to 60 s; an attempt during the wait gets 429 with `Retry-After` without the password being checked; a success clears the count; it is forgotten 15 minutes after the last attempt. Each attempt is counted in Redis before the password check, with a compare-and-swap, so simultaneous attempts cannot share one open slot.
+- **ADR:** 0013, the rotation procedure, the session lifetime and API, the progressive delay, and why refresh token binding (DPoP) was not adopted: it needs client-side key management that no client of this project has.
 
-**Candidate (not yet in scope):** per-account login throttling against distributed brute force (risk 8). The FR-ID11 lockout stops a botnet that rotates IPs, but it also lets anyone lock a victim out by failing five logins on purpose. The candidate replaces the lockout with a progressive delay per account (each consecutive failure doubles the wait before the next attempt is evaluated, up to a cap), never blocking the account. If adopted, FR-ID11 is revised and the tests cover the delay at each step, the cap, the reset after a success, and that a correct password still works after the wait.
+**Decided:** the candidate per-account throttling was adopted as the progressive delay above, keyed by login email rather than account so it does not reveal which emails exist (NFR-ID04).
 
 **Tests**
 
 - Unit: absolute lifetime at the boundary (30 days − 1 ms vs 30 days); the refresh TTL is the smaller of 7 days and the time left in the session.
 - Integration:
   - a token signed before the rotation is still accepted by `libs/auth` after it, and rejected once its key is retired;
-  - the gateway accepts a token with the new `kid` without a restart (jose refetches the JWKS on an unknown `kid`);
+  - the gateway accepts a token of the pre-published next key without a restart and without fetching the JWKS again;
+  - the progressive delay: 3 free failures, 429 with `Retry-After`, the right password after the wait, 10 simultaneous wrong passwords → exactly 3 checked, an email without an account delayed the same way;
   - user A cannot list or revoke a session of user B (404, and B's session still works);
   - a revoked session's refresh token is rejected; the other sessions of the user keep working.
-- E2E: rotate the key on the running stack, restart Identity, and both the old and the new token work through the gateway.
+- E2E: rotate the key on the running stack with the script, restart Identity, and both the old and the new token work through the gateway; the compromise command ends every session; the sessions API shows the user agent sent through the edge.
 
 **Parallelism:** independent of Phase 2A and Phase 3.
 

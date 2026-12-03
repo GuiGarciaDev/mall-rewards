@@ -1,6 +1,6 @@
 # ADR 0008 — Password hashing and account lockout
 
-- **Status:** accepted
+- **Status:** accepted; the lockout and the optimistic locking are superseded by [ADR 0013](0013-signing-key-rotation-and-sessions.md), which replaces the lockout with a progressive delay
 - **Date:** 2026-12-01
 
 ## Context

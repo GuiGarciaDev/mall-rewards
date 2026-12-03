@@ -1,6 +1,6 @@
 # ADR 0007 — Access tokens, refresh token families and JWKS
 
-- **Status:** accepted
+- **Status:** accepted; extended by [ADR 0013](0013-signing-key-rotation-and-sessions.md) with the `sid` claim, key rotation and an absolute session lifetime
 - **Date:** 2026-12-01
 
 ## Context
