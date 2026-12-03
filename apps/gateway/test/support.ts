@@ -25,6 +25,7 @@ export class TestUpstream {
   };
   private readonly server: Server;
   jwks: object | undefined;
+  jwksFetches = 0;
 
   private constructor() {
     this.server = createServer((request, response) => {
@@ -34,6 +35,7 @@ export class TestUpstream {
         // The gateway fetches the keys on its own schedule; leaving them out of `received` keeps
         // the counts of the tests exact.
         if (this.jwks !== undefined && request.url === '/.well-known/jwks.json') {
+          this.jwksFetches += 1;
           response.writeHead(200, { 'content-type': 'application/json' });
           response.end(JSON.stringify(this.jwks));
           return;

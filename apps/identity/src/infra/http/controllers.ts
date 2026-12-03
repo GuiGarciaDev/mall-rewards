@@ -28,6 +28,7 @@ import type { Logger } from '@mall/logger';
 import type { JSONWebKeySet } from 'jose';
 import { RefreshTokenReusedError } from '../../application/errors';
 import type { TokenPair } from '../../application/session-tokens';
+import { JWKS_CACHE_SECONDS } from '../jwt/key-set';
 import {
   GetMe,
   ListSessions,
@@ -188,13 +189,16 @@ export class AuthController {
 @ApiTags('keys')
 @Controller('.well-known')
 export class JwksController {
-  constructor(@Inject(JWKS) private readonly jwks: JSONWebKeySet) {}
+  constructor(@Inject(JWKS) private readonly jwks: () => JSONWebKeySet) {}
 
   @Get('jwks.json')
-  @Header('Cache-Control', 'public, max-age=300')
-  @ApiOperation({ summary: 'Public keys that verify the access tokens (FR-ID10)' })
+  @Header('Cache-Control', `public, max-age=${String(JWKS_CACHE_SECONDS)}`)
+  @ApiOperation({
+    summary:
+      'Public keys that verify the access tokens: the active, the next and the recently retired ones (FR-ID10, NFR-ID06)',
+  })
   @ApiOkResponse({ description: 'JSON Web Key Set (RFC 7517).' })
   keys(): JSONWebKeySet {
-    return this.jwks;
+    return this.jwks();
   }
 }

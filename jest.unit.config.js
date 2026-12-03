@@ -13,8 +13,10 @@ module.exports = createJestConfig('unit', {
     // Covered by integration tests: they only make sense against real containers or processes.
     '!libs/testing/src/containers/start-*.ts',
     '!scripts/setup.ts',
+    '!scripts/rotate-identity-key.ts',
     '!scripts/requirements/check.ts',
     '!apps/*/src/seed.ts',
+    '!apps/*/src/revoke-all-sessions.ts',
     // Adapters are tested against real infrastructure by the integration tests.
     '!apps/*/src/infra/**',
   ],

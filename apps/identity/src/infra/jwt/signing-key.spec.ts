@@ -2,7 +2,10 @@ import { FixedClock, SequentialIdGenerator } from '@mall/testing';
 import { createLocalJWKSet, jwtVerify } from 'jose';
 import { createHash, generateKeyPairSync } from 'node:crypto';
 import { JoseAccessTokenIssuer } from './jose-access-token-issuer';
-import { jwksOf, signingKeyFromPem } from './signing-key';
+import { SigningKeySet } from './key-set';
+import { type SigningKey, signingKeyFromPem } from './signing-key';
+
+const jwksOf = (key: SigningKey) => new SigningKeySet(key, null, [], 0).jwksAt(new Date());
 
 function pem(type: 'rsa' | 'ec', format: 'pkcs8' | 'pkcs1' = 'pkcs8'): string {
   const pair =

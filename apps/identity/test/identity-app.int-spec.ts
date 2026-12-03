@@ -10,12 +10,16 @@ import { EnsureAdmin } from '../src/application/use-cases';
 import { Argon2PasswordHasher } from '../src/infra/crypto/crypto-adapters';
 import type { PrismaClient } from '../src/infra/prisma/generated/client';
 import { PrismaUserRepository } from '../src/infra/prisma/prisma-user.repository';
+import { SigningKeySet } from '../src/infra/jwt/key-set';
+import type { SigningKey } from '../src/infra/jwt/signing-key';
 import {
+  newSigningKey,
   queryRows,
   startApp,
   startDatabase,
   startRedisClient,
   testConfig,
+  testSigningKey,
   truncateUsers,
   verifyArgon2Independently,
 } from './support';
@@ -421,6 +425,71 @@ describe('identity service', () => {
 
     it('FR-ID06: logout-all requires an access token', async () => {
       expect((await http().post('/auth/logout-all')).status).toBe(401);
+    });
+  });
+
+  describe('signing key rotation', () => {
+    const RETENTION_MS = (900 + 300) * 1000;
+    let active: SigningKey;
+    let next: SigningKey;
+    let afterNext: SigningKey;
+
+    beforeAll(async () => {
+      [active, next, afterNext] = await Promise.all([
+        testSigningKey(),
+        newSigningKey(),
+        newSigningKey(),
+      ]);
+    });
+
+    /** Restarts Identity on the same database and Redis with another set of keys. */
+    async function restartWith(keys: SigningKeySet): Promise<void> {
+      await app.close();
+      app = await startApp(testConfig(database.url, cache.url), { clock, signingKeys: keys });
+    }
+
+    it('NFR-ID06: publishes the active key, then the next one, before the next one signs anything', async () => {
+      await restartWith(new SigningKeySet(active, next, [], RETENTION_MS));
+
+      const response = await http().get('/.well-known/jwks.json');
+      const { body } = await (await register(), login());
+
+      expect(response.body.keys.map((key: { kid: string }) => key.kid)).toEqual([
+        active.kid,
+        next.kid,
+      ]);
+      expect(decodeProtectedHeader(body.accessToken as string).kid).toBe(active.kid);
+    });
+
+    it('NFR-ID06: after a rotation, a token signed before it still works until its key retires, and new tokens use the next key', async () => {
+      await restartWith(new SigningKeySet(active, next, [], RETENTION_MS));
+      await register();
+      const { body: before } = await login();
+      await restartWith(
+        new SigningKeySet(
+          next,
+          afterNext,
+          [{ jwk: active.publicJwk, retiredAt: clock.now() }],
+          RETENTION_MS,
+        ),
+      );
+      const { body: after } = await login();
+
+      const published = (await http().get('/.well-known/jwks.json')).body.keys.map(
+        (key: { kid: string }) => key.kid,
+      );
+      const oldTokenWhileRetired = await me(before.accessToken as string);
+      clock.advanceBy(RETENTION_MS);
+      const keysOnceDropped = (await http().get('/.well-known/jwks.json')).body.keys.map(
+        (key: { kid: string }) => key.kid,
+      );
+      const oldTokenOnceDropped = await me(before.accessToken as string);
+
+      expect(published).toEqual([next.kid, afterNext.kid, active.kid]);
+      expect(decodeProtectedHeader(after.accessToken as string).kid).toBe(next.kid);
+      expect(oldTokenWhileRetired.status).toBe(200);
+      expect(keysOnceDropped).toEqual([next.kid, afterNext.kid]);
+      expect(oldTokenOnceDropped.status).toBe(401);
     });
   });
 

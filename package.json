@@ -20,6 +20,8 @@
     "prisma:generate": "prisma generate --config apps/identity/prisma.config.ts",
     "identity:migrate": "node --env-file-if-exists=.env node_modules/prisma/build/index.js migrate deploy --config apps/identity/prisma.config.ts",
     "identity:seed": "tsx --env-file-if-exists=.env apps/identity/src/seed.ts",
+    "identity:rotate-key": "tsx scripts/rotate-identity-key.ts",
+    "identity:revoke-all-sessions": "tsx --env-file-if-exists=.env apps/identity/src/revoke-all-sessions.ts",
     "identity:start": "node --env-file-if-exists=.env apps/identity/dist/main.js",
     "gateway:start": "node --env-file-if-exists=.env apps/gateway/dist/main.js",
     "build": "tsc -b tsconfig.build.json",

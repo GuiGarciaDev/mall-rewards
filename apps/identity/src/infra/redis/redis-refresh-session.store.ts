@@ -87,6 +87,23 @@ export class RedisRefreshSessionStore implements RefreshSessionStore {
     await transaction.exec();
   }
 
+  async revokeEverySession(): Promise<number> {
+    const revoked = await this.deleteMatching(sessionKey('*'));
+    await this.deleteMatching(userSessionsKey('*'));
+    return revoked;
+  }
+
+  private async deleteMatching(pattern: string): Promise<number> {
+    let deleted = 0;
+    for await (const keys of this.redis.scanStream({ match: pattern, count: SCAN_BATCH })) {
+      const batch = keys as string[];
+      if (batch.length > 0) {
+        deleted += await this.redis.del(...batch);
+      }
+    }
+    return deleted;
+  }
+
   async revokeAllForUser(userId: string): Promise<void> {
     const familyIds = await this.redis.smembers(userSessionsKey(userId));
     await this.redis
@@ -95,6 +112,8 @@ export class RedisRefreshSessionStore implements RefreshSessionStore {
       .exec();
   }
 }
+
+const SCAN_BATCH = 500;
 
 function toSession(familyId: string, fields: Record<string, string>): RefreshSession | null {
   const { sessionId, userId, tokenHash, userAgent, startedAt, lastUsedAt, expiresAt } = fields;

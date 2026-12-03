@@ -8,6 +8,7 @@ import type { IdentityConfig } from './config';
 import { Argon2PasswordHasher } from './crypto/crypto-adapters';
 import { mapIdentityError } from './http/error-mapper';
 import { type IdentityInfrastructure, IdentityModule } from './identity.module';
+import { retentionMs, SigningKeySet } from './jwt/key-set';
 import { signingKeyFromPem } from './jwt/signing-key';
 import { createPrismaClient } from './prisma/create-prisma-client';
 
@@ -26,7 +27,7 @@ export async function createIdentityApp(
     clock: overrides.clock ?? new SystemClock(),
     prisma: overrides.prisma ?? createPrismaClient(config.databaseUrl),
     redis: overrides.redis ?? new Redis(config.redisUrl, { lazyConnect: false }),
-    signingKey: overrides.signingKey ?? (await signingKeyFromPem(config.jwt.privateKeyPem)),
+    signingKeys: overrides.signingKeys ?? (await signingKeysOf(config)),
     passwordHasher: overrides.passwordHasher ?? new Argon2PasswordHasher(),
   };
 
@@ -40,4 +41,14 @@ export async function createIdentityApp(
     version: '1.0.0',
   });
   return app;
+}
+
+async function signingKeysOf(config: IdentityConfig): Promise<SigningKeySet> {
+  const { privateKeyPem, nextPrivateKeyPem, retiredKeys, accessTokenTtlSeconds } = config.jwt;
+  return new SigningKeySet(
+    await signingKeyFromPem(privateKeyPem),
+    nextPrivateKeyPem === null ? null : await signingKeyFromPem(nextPrivateKeyPem),
+    retiredKeys,
+    retentionMs(accessTokenTtlSeconds),
+  );
 }

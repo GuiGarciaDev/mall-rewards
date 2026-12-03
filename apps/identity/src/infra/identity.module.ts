@@ -6,6 +6,7 @@ import {
   type OnApplicationShutdown,
 } from '@nestjs/common';
 import { AuthModule, localJwks } from '@mall/auth';
+import type { JSONWebKeySet, JWTVerifyGetKey } from 'jose';
 import { HealthModule } from '@mall/http';
 import type { Clock, IdGenerator } from '@mall/kernel';
 import type { Logger } from '@mall/logger';
@@ -26,7 +27,7 @@ import type { IdentityConfig } from './config';
 import { RandomSecretGenerator, Sha256TokenHasher } from './crypto/crypto-adapters';
 import { AuthController, CLOCK, JWKS, JwksController, LOGGER } from './http/controllers';
 import { JoseAccessTokenIssuer } from './jwt/jose-access-token-issuer';
-import { jwksOf, type SigningKey } from './jwt/signing-key';
+import type { SigningKeySet } from './jwt/key-set';
 import type { PrismaClient } from './prisma/generated/client';
 import { PrismaUserRepository } from './prisma/prisma-user.repository';
 import { RedisRefreshSessionStore } from './redis/redis-refresh-session.store';
@@ -38,7 +39,7 @@ export interface IdentityInfrastructure {
   ids: IdGenerator;
   prisma: PrismaClient;
   redis: Redis;
-  signingKey: SigningKey;
+  signingKeys: SigningKeySet;
   passwordHasher: PasswordHasher;
 }
 
@@ -57,7 +58,7 @@ class ConnectionCloser implements OnApplicationShutdown {
 @Module({})
 export class IdentityModule {
   static register(infrastructure: IdentityInfrastructure): DynamicModule {
-    const { config, clock, ids, prisma, redis, signingKey, passwordHasher, logger } =
+    const { config, clock, ids, prisma, redis, signingKeys, passwordHasher, logger } =
       infrastructure;
 
     const users = new PrismaUserRepository(prisma);
@@ -67,7 +68,7 @@ export class IdentityModule {
     const sessionTokens = new SessionTokens(
       sessions,
       new JoseAccessTokenIssuer(
-        signingKey,
+        signingKeys.active,
         {
           issuer: config.jwt.issuer,
           audience: config.jwt.audience,
@@ -81,14 +82,16 @@ export class IdentityModule {
       clock,
       policy,
     );
-    const jwks = jwksOf(signingKey);
+    // Read per request, so a retired key stops verifying once its time is up, without a restart.
+    const jwks = (): JSONWebKeySet => signingKeys.jwksAt(clock.now());
+    const ownKeys: JWTVerifyGetKey = (header, token) => localJwks(jwks())(header, token);
 
     return {
       module: IdentityModule,
       imports: [
         AuthModule.register({
           useFactory: () => ({
-            keys: localJwks(jwks),
+            keys: ownKeys,
             issuer: config.jwt.issuer,
             audience: config.jwt.audience,
             clock,

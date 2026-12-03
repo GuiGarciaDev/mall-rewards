@@ -12,3 +12,20 @@ export function missingVariables(current: string, example: string): string[] {
     return variable !== undefined && !defined.has(variable);
   });
 }
+
+/** Sets each variable on its existing line, or appends it; every other line is kept as it was. */
+export function withValues(current: string, values: Record<string, string>): string {
+  const pending = new Map(Object.entries(values));
+  const lines = current.split(/\r?\n/).map((line) => {
+    const variable = variableOf(line);
+    const value = variable === undefined ? undefined : pending.get(variable);
+    if (variable === undefined || value === undefined) {
+      return line;
+    }
+    pending.delete(variable);
+    return `${variable}=${value}`;
+  });
+  const body = lines.join('\n').trimEnd();
+  const appended = [...pending].map(([variable, value]) => `${variable}=${value}`);
+  return `${[body, ...appended].filter((part) => part !== '').join('\n')}\n`;
+}

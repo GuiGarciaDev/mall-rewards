@@ -26,6 +26,8 @@ export interface RefreshSessionStore {
   replace(current: RefreshSession, next: RefreshSession): Promise<boolean>;
   revoke(familyId: string): Promise<void>;
   revokeAllForUser(userId: string): Promise<void>;
+  /** Ends every session of every user; returns how many sessions were ended. */
+  revokeEverySession(): Promise<number>;
 }
 
 export interface AccessTokenSubject {

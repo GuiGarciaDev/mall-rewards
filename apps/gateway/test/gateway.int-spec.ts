@@ -181,6 +181,32 @@ describe('gateway against real upstreams and Redis', () => {
       ]);
     });
 
+    it('NFR-ID06: after a rotation, accepts tokens of the pre-published next key without a restart or a new JWKS fetch', async () => {
+      const next = await createTokenFactory('next-key');
+      const keyServer = await TestUpstream.start();
+      keyServer.jwks = { keys: [...tokens.jwks.keys, ...next.jwks.keys] };
+      const url = await extraGateway({
+        GATEWAY_JWKS_URL: `${keyServer.url}/.well-known/jwks.json`,
+      });
+      const call = async (token: string) =>
+        (
+          await fetch(`${url}/api/purchases/receipts`, {
+            headers: { authorization: `Bearer ${token}` },
+          })
+        ).status;
+
+      try {
+        const beforeRotation = await call(await tokens.sign('user-1'));
+        keyServer.jwks = { keys: next.jwks.keys };
+        const afterRotation = await call(await next.sign('user-1'));
+
+        expect([beforeRotation, afterRotation]).toEqual([200, 200]);
+        expect(keyServer.jwksFetches).toBe(1);
+      } finally {
+        await keyServer.stop();
+      }
+    });
+
     it('FR-GW03: rejects protected routes with a missing, foreign, expired or wrong-audience token', async () => {
       const foreign = await (await createTokenFactory('test-key')).sign('user-1');
       const expired = await tokens.sign('user-1', {

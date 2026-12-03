@@ -89,6 +89,12 @@ export class InMemoryRefreshSessionStore implements RefreshSessionStore {
     return Promise.resolve();
   }
 
+  revokeEverySession(): Promise<number> {
+    const count = this.sessions.size;
+    this.sessions.clear();
+    return Promise.resolve(count);
+  }
+
   revokeAllForUser(userId: string): Promise<void> {
     for (const [familyId, props] of this.sessions) {
       if (props.userId === userId) {

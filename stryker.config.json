@@ -16,6 +16,8 @@
     "apps/*/src/application/**/*.ts",
     "apps/gateway/src/infra/http/trusted-proxies.ts",
     "apps/gateway/src/infra/memory/**/*.ts",
+    "apps/identity/src/infra/jwt/key-set.ts",
+    "apps/identity/src/infra/jwt/key-rotation.ts",
     "scripts/requirements/requirements.ts",
     "!**/*.spec.ts",
     "!**/*.int-spec.ts",

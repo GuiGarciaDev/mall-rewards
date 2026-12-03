@@ -139,6 +139,19 @@ export function refreshSessionStoreContract(create: () => Promise<RefreshSession
     await expect(store.find('family-3')).resolves.not.toBeNull();
   });
 
+  it('NFR-ID06: revokes every session of every user, counting them', async () => {
+    await store.create(session('family-1', 'user-1'));
+    await store.create(session('family-2', 'user-1'));
+    await store.create(session('family-3', 'user-2'));
+
+    await expect(store.revokeEverySession()).resolves.toBe(3);
+
+    await expect(store.find('family-1')).resolves.toBeNull();
+    await expect(store.find('family-3')).resolves.toBeNull();
+    await expect(store.listForUser('user-1')).resolves.toEqual([]);
+    await expect(store.revokeEverySession()).resolves.toBe(0);
+  });
+
   it('revoking something that does not exist is a no-op', async () => {
     await expect(store.revoke('missing')).resolves.toBeUndefined();
     await expect(store.revokeAllForUser('nobody')).resolves.toBeUndefined();

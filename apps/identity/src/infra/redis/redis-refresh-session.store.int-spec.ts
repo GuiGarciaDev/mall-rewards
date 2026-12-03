@@ -131,6 +131,20 @@ describe('RedisRefreshSessionStore', () => {
       await expect(store.find('family-old')).resolves.toBeNull();
     });
 
+    it('NFR-ID06: revoking every session goes past one SCAN batch and leaves other keys alone', async () => {
+      await Promise.all(
+        Array.from({ length: 1_200 }, (_, index) =>
+          store.create(session(`family-${String(index)}`, `user-${String(index % 7)}`)),
+        ),
+      );
+      await redis.set('identity:something-else', 'kept');
+
+      const revoked = await store.revokeEverySession();
+
+      expect(revoked).toBe(1_200);
+      expect(await redis.keys('*')).toEqual(['identity:something-else']);
+    });
+
     it('FR-ID05: of 20 simultaneous rotations of the same token, exactly one wins', async () => {
       const original = session('family-race', 'user-1', 'hash-0');
       await store.create(original);

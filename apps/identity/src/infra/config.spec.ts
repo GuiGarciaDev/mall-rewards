@@ -1,5 +1,15 @@
 import { ConfigValidationError } from '@mall/config';
+import { generateKeyPairSync } from 'node:crypto';
 import { loadIdentityConfig } from './config';
+import { encodeRetiredKeys, publicJwkOf } from './jwt/key-set';
+
+function rsaPem(): string {
+  return generateKeyPairSync('rsa', {
+    modulusLength: 2048,
+    privateKeyEncoding: { type: 'pkcs8', format: 'pem' },
+    publicKeyEncoding: { type: 'spki', format: 'pem' },
+  }).privateKey;
+}
 
 const pem = '-----BEGIN PRIVATE KEY-----\nMIIB\n-----END PRIVATE KEY-----\n';
 
@@ -18,6 +28,8 @@ describe('loadIdentityConfig', () => {
       logLevel: 'info',
       jwt: {
         privateKeyPem: pem,
+        nextPrivateKeyPem: null,
+        retiredKeys: [],
         issuer: 'mall-rewards-identity',
         audience: 'mall-rewards',
         accessTokenTtlSeconds: 900,
@@ -46,6 +58,42 @@ describe('loadIdentityConfig', () => {
     });
   });
 
+  it('NFR-ID06: reads the next signing key and the retired public keys', () => {
+    const nextPem = '-----BEGIN PRIVATE KEY-----\nNEXT\n-----END PRIVATE KEY-----\n';
+    const retired = [
+      { jwk: publicJwkOf(rsaPem()), retiredAt: new Date('2026-12-01T12:00:00.000Z') },
+    ];
+
+    const config = loadIdentityConfig({
+      ...required,
+      IDENTITY_JWT_NEXT_PRIVATE_KEY: Buffer.from(nextPem).toString('base64'),
+      IDENTITY_JWT_RETIRED_PUBLIC_KEYS: encodeRetiredKeys(retired),
+    });
+
+    expect(config.jwt).toMatchObject({ nextPrivateKeyPem: nextPem, retiredKeys: retired });
+  });
+
+  it('NFR-ID06: treats empty next and retired keys as none, as .env.example leaves them', () => {
+    const config = loadIdentityConfig({
+      ...required,
+      IDENTITY_JWT_NEXT_PRIVATE_KEY: '',
+      IDENTITY_JWT_RETIRED_PUBLIC_KEYS: '',
+    });
+
+    expect(config.jwt).toMatchObject({ nextPrivateKeyPem: null, retiredKeys: [] });
+  });
+
+  it('NFR-ID06: names the variable and the reason when the retired keys are malformed', () => {
+    expect(() =>
+      loadIdentityConfig({
+        ...required,
+        IDENTITY_JWT_RETIRED_PUBLIC_KEYS: Buffer.from('{"keys":1}').toString('base64'),
+      }),
+    ).toThrow(
+      /IDENTITY_JWT_RETIRED_PUBLIC_KEYS: must be base64 of a JWKS of retired keys: .*"keys" array/,
+    );
+  });
+
   it('NFR-G14: fails fast naming every missing variable', () => {
     expect(() => loadIdentityConfig({})).toThrow(ConfigValidationError);
     expect(() => loadIdentityConfig({})).toThrow(
@@ -63,6 +111,7 @@ describe('loadIdentityConfig', () => {
     ['a zero session lifetime', { SESSION_MAX_LIFETIME_SECONDS: '0' }],
     ['an unknown log level', { LOG_LEVEL: 'verbose' }],
     ['an empty signing key', { IDENTITY_JWT_PRIVATE_KEY: '' }],
+    ['a next signing key that is not a PEM', { IDENTITY_JWT_NEXT_PRIVATE_KEY: 'bm90IGEga2V5' }],
     ['a signing key that is not base64', { IDENTITY_JWT_PRIVATE_KEY: pem }],
     [
       'a base64 value that is not a PEM private key',
