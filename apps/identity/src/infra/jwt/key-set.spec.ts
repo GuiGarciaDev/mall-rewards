@@ -141,6 +141,9 @@ describe('retired key encoding', () => {
     expect(() => parseRetiredKeys(encode({ keys: [{ ...stored, retiredAt: 'soon' }] }))).toThrow(
       'key 0 has an invalid retiredAt',
     );
+    expect(() => parseRetiredKeys(encode({ keys: [{ ...stored, kid: 7 }] }))).toThrow(
+      'key 0 must be an RSA public key',
+    );
     expect(() => parseRetiredKeys(encode({ keys: [{ ...stored, n: 7 }] }))).toThrow(
       'key 0 must be an RSA public key',
     );

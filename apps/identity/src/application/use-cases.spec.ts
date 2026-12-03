@@ -357,6 +357,18 @@ describe('Login', () => {
     ).resolves.toHaveProperty('accessToken');
   });
 
+  it('FR-ID11: counts a malformed email however it is written, apart from other malformed emails', async () => {
+    const harness = setup();
+    await failLogins(harness, 3, ' Not-An-Email ');
+
+    await expect(
+      harness.login.execute({ email: 'not-an-email', password: PASSWORD }),
+    ).rejects.toThrow(LoginThrottledError);
+    await expect(
+      harness.login.execute({ email: 'other-junk', password: PASSWORD }),
+    ).rejects.toThrow(InvalidCredentialsError);
+  });
+
   it('FR-ID11: an attempt that loses the race to count reads the state again and honours the wait it finds', async () => {
     const harness = setup();
     await harness.register.execute(registration);
@@ -657,6 +669,12 @@ describe('ListSessions', () => {
     });
     harness.clock.advanceBy(60_000);
     await harness.refresh.execute({ refreshToken: phone.refreshToken });
+    harness.clock.advanceBy(60_000);
+    const tablet = await harness.login.execute({
+      email: registration.email,
+      password: PASSWORD,
+      userAgent: 'Tablet/3',
+    });
     await registerBia(harness);
 
     const sessions = await harness.listSessions.execute({
@@ -665,6 +683,13 @@ describe('ListSessions', () => {
     });
 
     expect(sessions).toEqual([
+      {
+        id: sessionIdOf(tablet),
+        createdAt: new Date('2026-12-01T12:03:00.000Z'),
+        lastUsedAt: new Date('2026-12-01T12:03:00.000Z'),
+        userAgent: 'Tablet/3',
+        current: false,
+      },
       {
         id: sessionIdOf(phone),
         createdAt: NOW,
