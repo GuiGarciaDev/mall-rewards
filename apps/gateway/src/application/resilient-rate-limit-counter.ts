@@ -1,4 +1,4 @@
-import type { CircuitBreaker } from '../domain/circuit-breaker';
+import type { CircuitBreaker } from '@mall/kernel';
 import type { WindowUsage } from '../domain/rate-limit';
 import type { RateLimitCounter, WarningLog } from './ports';
 

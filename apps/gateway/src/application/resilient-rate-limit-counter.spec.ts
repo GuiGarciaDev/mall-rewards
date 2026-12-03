@@ -1,5 +1,5 @@
 import { FixedClock } from '@mall/testing';
-import { CircuitBreaker } from '../domain/circuit-breaker';
+import { CircuitBreaker } from '@mall/kernel';
 import type { WindowUsage } from '../domain/rate-limit';
 import { InMemoryRateLimitCounter, RecordingLog } from '../../test/fakes';
 import type { RateLimitCounter } from './ports';

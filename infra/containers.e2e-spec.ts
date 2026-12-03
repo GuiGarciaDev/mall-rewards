@@ -2,7 +2,12 @@ import { spawnSync } from 'node:child_process';
 import path from 'node:path';
 
 const root = path.resolve(__dirname, '..');
-const APPLICATION_SERVICES = ['identity', 'gateway'] as const;
+const APPLICATION_SERVICES = ['identity', 'gateway', 'fake-sefaz'] as const;
+const RUNTIME_MODULES: Record<(typeof APPLICATION_SERVICES)[number], string[]> = {
+  identity: ['@nestjs', '@mall'],
+  gateway: ['@nestjs', '@mall'],
+  'fake-sefaz': ['express', '@mall'],
+};
 const INFRASTRUCTURE_SERVICES = [
   'postgres',
   'mongo',
@@ -11,7 +16,7 @@ const INFRASTRUCTURE_SERVICES = [
   'rabbitmq',
 ] as const;
 const JOBS = ['identity-migrate', 'identity-seed'] as const;
-const BACKEND_ONLY = [...INFRASTRUCTURE_SERVICES, ...JOBS, 'identity'] as const;
+const BACKEND_ONLY = [...INFRASTRUCTURE_SERVICES, ...JOBS, 'identity', 'fake-sefaz'] as const;
 
 function networksOf(service: string): string[] {
   const networks = JSON.parse(
@@ -111,7 +116,7 @@ describe('application containers started by npm run setup', () => {
       );
       const [modules = '', app = ''] = listing.split('---');
 
-      expect(modules.split('\n')).toEqual(expect.arrayContaining(['@nestjs', '@mall']));
+      expect(modules.split('\n')).toEqual(expect.arrayContaining(RUNTIME_MODULES[service]));
       expect(modules.split('\n')).not.toEqual(
         expect.arrayContaining([
           expect.stringMatching(
@@ -130,6 +135,23 @@ describe('application containers started by npm run setup', () => {
     ]);
     expect(hostBindings('gateway')).toEqual([]);
     expect(hostBindings('identity')).toEqual([]);
+    expect(hostBindings('fake-sefaz')).toEqual([]);
+  });
+
+  it('NFR-FS04: only the development override publishes the fake-sefaz port, on 127.0.0.1', () => {
+    const published = composeConfig('docker-compose.yml', 'docker-compose.dev.yml').services[
+      'fake-sefaz'
+    ]?.ports;
+
+    expect(composeConfig('docker-compose.yml').services['fake-sefaz']?.ports).toBeUndefined();
+    expect(published?.map((port) => [port.host_ip, port.published])).toEqual([
+      ['127.0.0.1', '3100'],
+    ]);
+  });
+
+  it('NFR-FS04: fake-sefaz is reachable from the backend network and not from the edge', () => {
+    expect(resolvesFrom('backend', 'fake-sefaz')).toBe(true);
+    expect(resolvesFrom('edge', 'fake-sefaz')).toBe(false);
   });
 
   it('NFR-GW03: the edge proxy runs as a non-root user', () => {

@@ -5,6 +5,8 @@ WORKDIR /repo
 COPY package.json package-lock.json ./
 COPY apps/identity/package.json apps/identity/
 COPY apps/gateway/package.json apps/gateway/
+COPY apps/purchases/package.json apps/purchases/
+COPY apps/fake-sefaz/package.json apps/fake-sefaz/
 COPY libs/auth/package.json libs/auth/
 COPY libs/config/package.json libs/config/
 COPY libs/http/package.json libs/http/
@@ -21,7 +23,8 @@ RUN npx tsc -b apps/gateway/tsconfig.build.json
 
 # See apps/identity/Dockerfile: only this service's workspaces, production dependencies, no peers.
 FROM manifests AS production-dependencies
-RUN rm libs/testing/package.json apps/identity/package.json \
+RUN rm libs/testing/package.json apps/identity/package.json apps/purchases/package.json \
+  apps/fake-sefaz/package.json \
   && npm pkg delete devDependencies \
   && npm install --omit=dev --legacy-peer-deps --ignore-scripts --no-audit --no-fund
 

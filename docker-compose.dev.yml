@@ -1,5 +1,5 @@
 # Development override: publishes the infrastructure on 127.0.0.1 to run services on the host,
-# debug the databases and run the identity migrations and seed from the host.
+# debug the databases and fake-sefaz, and run the identity migrations and seed from the host.
 # npm run infra:up uses it; npm run setup does not, as a deployment would not (NFR-G30).
 services:
   postgres:
@@ -22,3 +22,7 @@ services:
     ports:
       - '127.0.0.1:5672:5672'
       - '127.0.0.1:15672:15672'
+
+  fake-sefaz:
+    ports:
+      - '127.0.0.1:3100:3100'

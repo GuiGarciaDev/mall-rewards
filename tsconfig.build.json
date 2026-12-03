@@ -24,6 +24,12 @@
     },
     {
       "path": "apps/gateway/tsconfig.build.json"
+    },
+    {
+      "path": "apps/purchases/tsconfig.build.json"
+    },
+    {
+      "path": "apps/fake-sefaz/tsconfig.build.json"
     }
   ]
 }

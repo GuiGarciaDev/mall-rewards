@@ -16,11 +16,11 @@ Requirements reference: [requirements.md](requirements.md).
 - **Docker Desktop with WSL2.** Testcontainers and the compose stack depend on it, so it is blocking from Phase 0 on.
 - Git and a GitHub account (Actions and GHCR are free for public repositories).
 
-## Open decisions
+## Decisions taken before a phase
 
-| ID  | Decision                                                                                                             | Phase          | Recommendation                                                                                                                                                                                                                                                                                                                                                                                                                |
-| --- | -------------------------------------------------------------------------------------------------------------------- | -------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| D1  | **Where does the issue date in FR-PU08b come from?** The access key only carries year and month (YYMM), not the day. | Before Phase 3 | The key carries the emission type (`tpEmis`), which identifies contingency mode, and the QR code of an NFC-e issued in contingency carries the issue day. Accept the QR code content on submission (or the key alone). Rule: not found + contingency + issued < 24h ago → `VALIDATION_DELAYED`; any other "not found" → `REJECTED`. Check the QR layout details against the official NFC-e documentation before implementing. |
+| ID  | Decision                                                                                                             | Phase          | Outcome                                                                                                                                                                                                                                                                                     |
+| --- | -------------------------------------------------------------------------------------------------------------------- | -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| D1  | **Where does the issue date in FR-PU08b come from?** The access key only carries year and month (YYMM), not the day. | Before Phase 3 | **Decided** ([ADR 0014](adr/0014-invoice-validation-rules.md)): the customer submits the QR code content or the bare key. Not found + offline contingency (`tpEmis` 9) + less than 24h since the end of the QR code's issue day → `VALIDATION_DELAYED`; any other "not found" → `REJECTED`. |
 
 ---
 
@@ -236,7 +236,7 @@ The project runs only locally, but it is built as if it were going to be deploye
 
 ## Phase 3 — Purchases domain + Fake SEFAZ
 
-**Precondition:** D1 decided.
+**Decided:** D1, in [ADR 0014](adr/0014-invoice-validation-rules.md).
 
 **Scope:** FR-PU03 (synchronous validation), FR-PU05–08b and FR-PU13 at the domain level · FR-FS01–04 · NFR-FS01–04 · NFR-PU01, PU02.
 
@@ -248,7 +248,7 @@ The project runs only locally, but it is built as if it were going to be deploye
 
 **Tests**
 
-- Property-based (fast-check): every valid generated key passes; **any change to a single digit** is rejected.
+- Property-based (fast-check): every valid generated key passes; **any change to a single digit** of a key whose check digit is not 0 is rejected. Modulo 11 cannot catch every change when the check digit is 0 (remainders 0 and 1 share it); a separate test shows that case (ADR 0014).
 - Keys from the fake-sefaz generator are accepted by `InvoiceKey` (independent implementations).
 - State machine: the **complete** transition matrix, valid and invalid.
 - `ValidationPolicy` at the boundaries: exactly 30 days vs 30 days + 1 ms; 24h; 48h; missing vs mismatched CPF; unknown CNPJ.

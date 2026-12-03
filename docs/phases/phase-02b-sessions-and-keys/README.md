@@ -124,6 +124,7 @@ The new files score 100%: `login-throttle.ts`, `refresh-session.ts`, `key-set.ts
 
 - Ending a session, logging out or detecting reuse does not end the access tokens already issued: they stay valid for up to 15 minutes. Phase 4 adds the revocation events and the gateway denylist on `sid` (FR-ID15, NFR-GW08).
 - An attacker who keeps failing logins with a victim's email holds them to one attempt a minute and can race them for each slot. That is the price of never blocking the account; the per-IP limits of the gateway and the edge limit the attacker's rate.
+- Credential stuffing from a botnet passes every limit: each IP stays under the gateway's 10 logins a minute, and each email from a leaked list is tried once, within its 3 free failures. Every attempt that passes costs a full Argon2 verify, including unknown emails, which hash a dummy so response times reveal nothing. Nothing caps the hashing as a whole, so enough bots fill the Argon2 thread pool queue until real logins time out. The fix would be a concurrency limit on the password hasher that answers 503 when its queue is full, plus a global login budget in the gateway.
 - A rotation needs Identity restarted within 5 minutes, and rotations at least 20 minutes apart (see the runbook).
 - Services added from Phase 3 on verify through the JWKS too, and the compromise runbook lists restarting them.
 - **Next:** Phase 3 (Purchases domain and Fake SEFAZ), after decision D1.

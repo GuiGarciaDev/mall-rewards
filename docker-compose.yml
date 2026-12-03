@@ -185,6 +185,19 @@ services:
       - edge
       - backend
 
+  # Stand-in for SEFAZ, reachable only from the backend network (NFR-FS04).
+  fake-sefaz:
+    build:
+      context: .
+      dockerfile: apps/fake-sefaz/Dockerfile
+    image: mall-rewards/fake-sefaz:local
+    environment:
+      FAKE_SEFAZ_LATENCY_MS: ${FAKE_SEFAZ_LATENCY_MS:-0}
+      FAKE_SEFAZ_FAILURE_RATE: ${FAKE_SEFAZ_FAILURE_RATE:-0}
+      LOG_LEVEL: ${LOG_LEVEL}
+    networks:
+      - backend
+
   # The only container with published ports (NFR-GW03).
   edge:
     image: nginxinc/nginx-unprivileged:1.29-alpine
