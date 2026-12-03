@@ -5,6 +5,8 @@ WORKDIR /repo
 COPY package.json package-lock.json ./
 COPY apps/identity/package.json apps/identity/
 COPY apps/gateway/package.json apps/gateway/
+COPY apps/purchases/package.json apps/purchases/
+COPY apps/fake-sefaz/package.json apps/fake-sefaz/
 COPY libs/auth/package.json libs/auth/
 COPY libs/config/package.json libs/config/
 COPY libs/http/package.json libs/http/
@@ -24,7 +26,8 @@ RUN npm run prisma:generate && npx tsc -b apps/identity/tsconfig.build.json
 # Peers stay out because @prisma/client lists the Prisma CLI and TypeScript as peers; every peer
 # needed at runtime is a direct dependency. Versions still come from package-lock.json.
 FROM manifests AS production-dependencies
-RUN rm libs/testing/package.json apps/gateway/package.json \
+RUN rm libs/testing/package.json apps/gateway/package.json apps/purchases/package.json \
+  apps/fake-sefaz/package.json \
   && npm pkg delete devDependencies \
   && npm install --omit=dev --legacy-peer-deps --ignore-scripts --no-audit --no-fund
 

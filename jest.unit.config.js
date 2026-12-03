@@ -15,6 +15,7 @@ module.exports = createJestConfig('unit', {
     '!scripts/setup.ts',
     '!scripts/rotate-identity-key.ts',
     '!scripts/requirements/check.ts',
+    '!apps/fake-sefaz/src/generate-invoice-key.ts',
     '!apps/*/src/seed.ts',
     '!apps/*/src/revoke-all-sessions.ts',
     // Adapters are tested against real infrastructure by the integration tests.
@@ -27,5 +28,7 @@ module.exports = createJestConfig('unit', {
     './apps/identity/src/application/': { branches: 90, functions: 90, lines: 90, statements: 90 },
     './apps/gateway/src/domain/': { branches: 90, functions: 90, lines: 90, statements: 90 },
     './apps/gateway/src/application/': { branches: 90, functions: 90, lines: 90, statements: 90 },
+    './apps/purchases/src/domain/': { branches: 90, functions: 90, lines: 90, statements: 90 },
+    './apps/fake-sefaz/src/domain/': { branches: 90, functions: 90, lines: 90, statements: 90 },
   },
 });

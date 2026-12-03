@@ -19,6 +19,7 @@ const STACK = [
   'redis-identity',
   'redis-gateway',
   'rabbitmq',
+  'fake-sefaz',
   'identity',
   'gateway',
   'edge',

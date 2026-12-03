@@ -7,12 +7,11 @@ import {
 } from '@nestjs/common';
 import { JwtVerifier, type JwtVerifierOptions } from '@mall/auth';
 import { HealthModule } from '@mall/http';
-import type { Clock } from '@mall/kernel';
+import { CircuitBreaker, type Clock } from '@mall/kernel';
 import type { Logger } from '@mall/logger';
 import type { Redis } from 'ioredis';
 import { ForwardRequest } from '../application/forward-request';
 import { ResilientRateLimitCounter } from '../application/resilient-rate-limit-counter';
-import { CircuitBreaker } from '../domain/circuit-breaker';
 import type { GatewayConfig } from './config';
 import { ProxyController } from './http/proxy.controller';
 import { InMemoryRateLimitCounter } from './memory/in-memory-rate-limit.counter';

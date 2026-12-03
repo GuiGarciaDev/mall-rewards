@@ -1,5 +1,4 @@
-import type { Clock } from '@mall/kernel';
-import { CircuitBreaker, type CircuitBreakerSettings } from '../domain/circuit-breaker';
+import { CircuitBreaker, type CircuitBreakerSettings, type Clock } from '@mall/kernel';
 import { bucketsFor, decide, type RateLimitPolicy } from '../domain/rate-limit';
 import { hasUnsafeSegment, resolveRoute, type ServiceName } from '../domain/routes';
 import {

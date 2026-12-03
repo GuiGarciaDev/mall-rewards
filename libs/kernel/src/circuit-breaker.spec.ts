@@ -1,5 +1,18 @@
-import { FixedClock } from '@mall/testing';
 import { CircuitBreaker } from './circuit-breaker';
+import type { Clock } from './clock';
+
+// @mall/testing depends on this library, so its FixedClock cannot be used here.
+class FixedClock implements Clock {
+  constructor(private current: Date) {}
+
+  now(): Date {
+    return this.current;
+  }
+
+  advanceBy(milliseconds: number): void {
+    this.current = new Date(this.current.getTime() + milliseconds);
+  }
+}
 
 const settings = { failureThreshold: 3, openDurationMs: 30_000 };
 

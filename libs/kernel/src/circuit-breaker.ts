@@ -1,4 +1,4 @@
-import type { Clock } from '@mall/kernel';
+import type { Clock } from './clock';
 
 export interface CircuitBreakerSettings {
   failureThreshold: number;

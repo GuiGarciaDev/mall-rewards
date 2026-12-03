@@ -1,0 +1,53 @@
+{
+  "stateCode": 35,
+  "invoices": [
+    {
+      "scenario": "approved",
+      "cnpj": "11222333000181",
+      "number": 1,
+      "issuedDaysAgo": 1,
+      "totalAmount": "159.90",
+      "cpf": null
+    },
+    {
+      "scenario": "approved-with-customer-cpf",
+      "cnpj": "11222333000181",
+      "number": 2,
+      "issuedDaysAgo": 2,
+      "totalAmount": "89.50",
+      "cpf": "52998224725"
+    },
+    {
+      "scenario": "issued-29-days-ago",
+      "cnpj": "11222333000181",
+      "number": 3,
+      "issuedDaysAgo": 29,
+      "totalAmount": "42.00",
+      "cpf": null
+    },
+    {
+      "scenario": "issued-31-days-ago",
+      "cnpj": "11222333000181",
+      "number": 4,
+      "issuedDaysAgo": 31,
+      "totalAmount": "310.00",
+      "cpf": null
+    },
+    {
+      "scenario": "cpf-mismatch",
+      "cnpj": "11222333000181",
+      "number": 5,
+      "issuedDaysAgo": 1,
+      "totalAmount": "75.25",
+      "cpf": "11144477735"
+    },
+    {
+      "scenario": "unregistered-store",
+      "cnpj": "11444777000161",
+      "number": 6,
+      "issuedDaysAgo": 1,
+      "totalAmount": "120.00",
+      "cpf": null
+    }
+  ]
+}
