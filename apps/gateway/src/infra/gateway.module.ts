@@ -11,8 +11,12 @@ import type { Clock } from '@mall/kernel';
 import type { Logger } from '@mall/logger';
 import type { Redis } from 'ioredis';
 import { ForwardRequest } from '../application/forward-request';
+import { ResilientRateLimitCounter } from '../application/resilient-rate-limit-counter';
+import { CircuitBreaker } from '../domain/circuit-breaker';
 import type { GatewayConfig } from './config';
 import { ProxyController } from './http/proxy.controller';
+import { InMemoryRateLimitCounter } from './memory/in-memory-rate-limit.counter';
+import { TrustedProxies } from './http/trusted-proxies';
 import { RedisRateLimitCounter } from './redis/redis-rate-limit.counter';
 import { NodeHttpUpstreamClient } from './upstream/node-http-upstream.client';
 
@@ -57,7 +61,7 @@ export class GatewayModule {
             indicators: [
               {
                 name: 'redis',
-                // The rate limiter fails open without Redis (ADR 0009).
+                // Without Redis the rate limit counts in memory per instance (NFR-GW07).
                 critical: false,
                 check: async () => {
                   await redis.ping();
@@ -71,12 +75,18 @@ export class GatewayModule {
       providers: [
         { provide: INFRASTRUCTURE, useValue: infrastructure },
         ConnectionCloser,
+        { provide: TrustedProxies, useValue: new TrustedProxies(config.trustedProxies) },
         {
           provide: ForwardRequest,
           useValue: new ForwardRequest(
             config.forwarding,
             verifier,
-            new RedisRateLimitCounter(redis),
+            new ResilientRateLimitCounter(
+              new RedisRateLimitCounter(redis),
+              new InMemoryRateLimitCounter(clock, config.rateLimitStore.fallback),
+              new CircuitBreaker(config.rateLimitStore.circuitBreaker, clock),
+              logger,
+            ),
             upstreamClient,
             clock,
             logger,

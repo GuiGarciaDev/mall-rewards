@@ -14,6 +14,8 @@
     "libs/*/src/**/*.ts",
     "apps/*/src/domain/**/*.ts",
     "apps/*/src/application/**/*.ts",
+    "apps/gateway/src/infra/http/trusted-proxies.ts",
+    "apps/gateway/src/infra/memory/**/*.ts",
     "scripts/requirements/requirements.ts",
     "!**/*.spec.ts",
     "!**/*.int-spec.ts",

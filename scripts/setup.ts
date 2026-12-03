@@ -1,6 +1,6 @@
 import { spawnSync } from 'node:child_process';
 import { generateKeyPairSync } from 'node:crypto';
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { parseEnv } from 'node:util';
 import { missingVariables } from './env-sync';
@@ -11,7 +11,18 @@ const exampleFile = path.join(root, '.env.example');
 // Phase 1 kept the key in a file; reusing it keeps already issued tokens valid.
 const legacyIdentityKeyFile = path.join(root, 'keys/identity/jwt-private.pem');
 const identityKeyVariable = 'IDENTITY_JWT_PRIVATE_KEY';
-const INFRASTRUCTURE_SERVICES = ['postgres', 'mongo', 'redis', 'rabbitmq'];
+// The jobs are not listed: compose runs them as dependencies of identity.
+const STACK = [
+  'postgres',
+  'mongo',
+  'redis-identity',
+  'redis-gateway',
+  'rabbitmq',
+  'identity',
+  'gateway',
+  'edge',
+];
+const edgeCertificatesDirectory = path.join(root, 'keys/edge');
 
 function syncEnvFile(): void {
   const example = readFileSync(exampleFile, 'utf8');
@@ -46,6 +57,32 @@ function generateIdentityKey(): void {
   process.stdout.write(`stored the identity JWT signing key in .env (${identityKeyVariable})\n`);
 }
 
+/** Creates the local CA and the edge proxy's certificate once; they are reused afterwards. */
+function generateEdgeCertificates(): void {
+  if (existsSync(path.join(edgeCertificatesDirectory, 'server.crt'))) {
+    return;
+  }
+  mkdirSync(edgeCertificatesDirectory, { recursive: true });
+  // The container runs as root to install openssl; the files go back to the host user.
+  const owner =
+    process.getuid === undefined || process.getgid === undefined
+      ? []
+      : ['--env', `OWNER=${String(process.getuid())}:${String(process.getgid())}`];
+  run('generate the edge certificates with docker', 'docker', [
+    'run',
+    '--rm',
+    ...owner,
+    '--volume',
+    `${edgeCertificatesDirectory}:/out`,
+    '--volume',
+    `${path.join(root, 'infra/edge/generate-certificates.sh')}:/generate-certificates.sh:ro`,
+    'alpine:3',
+    'sh',
+    '/generate-certificates.sh',
+  ]);
+  process.stdout.write('generated the local CA and the edge certificate in keys/edge\n');
+}
+
 function run(description: string, command: string, args: string[]): void {
   const result = spawnSync(command, args, { cwd: root, stdio: 'inherit' });
   if (result.error) {
@@ -60,32 +97,20 @@ function run(description: string, command: string, args: string[]): void {
 
 syncEnvFile();
 generateIdentityKey();
-run('start the infrastructure with docker', 'docker', [
-  'compose',
-  'up',
-  '--detach',
-  '--wait',
-  ...INFRASTRUCTURE_SERVICES,
-]);
-// npm sets npm_execpath; running its CLI through node avoids spawning npm.cmd through a shell.
-const npm = process.env['npm_execpath'];
-if (npm === undefined) {
-  process.stderr.write('run this script through npm: npm run setup\n');
-  process.exit(1);
-}
-run('apply the identity migrations', process.execPath, [npm, 'run', 'identity:migrate']);
-run('seed the identity admin', process.execPath, [npm, 'run', 'identity:seed']);
-run('build and start the services with docker', 'docker', [
+generateEdgeCertificates();
+// Compose starts the infrastructure, runs the migration and seed jobs, then the services, each
+// waiting for what it depends on; nothing reaches the databases from the host.
+run('build and start the stack with docker', 'docker', [
   'compose',
   'up',
   '--detach',
   '--wait',
   '--build',
-  'identity',
-  'gateway',
+  '--remove-orphans',
+  ...STACK,
 ]);
 
-const gatewayPort = parseEnv(readFileSync(envFile, 'utf8'))['GATEWAY_PUBLISHED_PORT'];
+const edgePort = parseEnv(readFileSync(envFile, 'utf8'))['EDGE_HTTPS_PUBLISHED_PORT'];
 process.stdout.write(
-  `infrastructure and services are up; gateway at http://127.0.0.1:${String(gatewayPort)}\n`,
+  `the stack is up at https://127.0.0.1:${String(edgePort)} (trust keys/edge/ca.crt, e.g. curl --cacert keys/edge/ca.crt)\n`,
 );

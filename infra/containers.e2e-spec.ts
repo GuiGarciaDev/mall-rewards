@@ -3,9 +3,46 @@ import path from 'node:path';
 
 const root = path.resolve(__dirname, '..');
 const APPLICATION_SERVICES = ['identity', 'gateway'] as const;
+const INFRASTRUCTURE_SERVICES = [
+  'postgres',
+  'mongo',
+  'redis-identity',
+  'redis-gateway',
+  'rabbitmq',
+] as const;
+const JOBS = ['identity-migrate', 'identity-seed'] as const;
+const BACKEND_ONLY = [...INFRASTRUCTURE_SERVICES, ...JOBS, 'identity'] as const;
+
+function networksOf(service: string): string[] {
+  const networks = JSON.parse(
+    docker('inspect', '--format', '{{json .NetworkSettings.Networks}}', containerOf(service)),
+  ) as Record<string, unknown>;
+  return Object.keys(networks)
+    .map((name) => name.replace(/^mall-rewards_/, ''))
+    .sort();
+}
+
+/** Resolves a name from a throwaway container attached to `network`, as a peer there would. */
+function resolvesFrom(network: string, host: string): boolean {
+  const result = spawnSync(
+    'docker',
+    [
+      'run',
+      '--rm',
+      '--network',
+      `mall-rewards_${network}`,
+      'node:26-alpine',
+      'node',
+      '-e',
+      `require('node:dns').lookup(${JSON.stringify(host)}, (error) => process.exit(error ? 1 : 0))`,
+    ],
+    { cwd: root, encoding: 'utf8', timeout: 60_000 },
+  );
+  return result.status === 0;
+}
 
 function docker(...args: string[]): string {
-  const result = spawnSync('docker', args, { cwd: root, encoding: 'utf8', timeout: 60_000 });
+  const result = spawnSync('docker', args, { cwd: root, encoding: 'utf8', timeout: 120_000 });
   if (result.status !== 0) {
     throw new Error(`docker ${args.join(' ')} failed:\n${result.stderr}`);
   }
@@ -13,7 +50,21 @@ function docker(...args: string[]): string {
 }
 
 function containerOf(service: string): string {
-  return docker('compose', 'ps', '--quiet', service);
+  return docker('compose', 'ps', '--all', '--quiet', service);
+}
+
+function state(service: string, field: string): string {
+  return docker('inspect', '--format', `{{.State.${field}}}`, containerOf(service));
+}
+
+interface ComposeConfig {
+  services: Record<string, { ports?: { host_ip?: string; published?: string }[] }>;
+}
+
+function composeConfig(...files: string[]): ComposeConfig {
+  return JSON.parse(
+    docker('compose', ...files.flatMap((file) => ['-f', file]), 'config', '--format', 'json'),
+  ) as ComposeConfig;
 }
 
 interface PortBinding {
@@ -72,10 +123,70 @@ describe('application containers started by npm run setup', () => {
     },
   );
 
-  it('NFR-GW03: the gateway is the only application service with a published port', () => {
-    expect(hostBindings('gateway')).toEqual([
-      { HostIp: '127.0.0.1', HostPort: expect.stringMatching(/^\d+$/) },
+  it('NFR-GW03: the edge proxy is the only container with published ports, all on 127.0.0.1', () => {
+    expect(hostBindings('edge').map((binding) => binding.HostIp)).toEqual([
+      '127.0.0.1',
+      '127.0.0.1',
     ]);
+    expect(hostBindings('gateway')).toEqual([]);
     expect(hostBindings('identity')).toEqual([]);
+  });
+
+  it('NFR-GW03: the edge proxy runs as a non-root user', () => {
+    expect(docker('compose', 'exec', '-T', 'edge', 'id', '-u')).not.toBe('0');
+  });
+
+  it.each(JOBS)('NFR-G30: the %s job ran to completion and exited 0', (job) => {
+    expect(state(job, 'Status')).toBe('exited');
+    expect(state(job, 'ExitCode')).toBe('0');
+  });
+
+  it('NFR-G30: identity starts only after the migration and seed jobs finish', () => {
+    // A fresh identity container: compose runs both jobs again first, so the order observed
+    // here does not depend on what was started by hand before.
+    docker('compose', 'rm', '--stop', '--force', 'identity');
+    docker('compose', 'up', '--detach', '--wait', 'identity');
+    const started = Date.parse(state('identity', 'StartedAt'));
+
+    expect(Date.parse(state('identity-migrate', 'FinishedAt'))).toBeLessThan(started);
+    expect(Date.parse(state('identity-seed', 'FinishedAt'))).toBeLessThan(started);
+    expect(Date.parse(state('identity-migrate', 'FinishedAt'))).toBeLessThan(
+      Date.parse(state('identity-seed', 'StartedAt')),
+    );
+  });
+
+  it.each(INFRASTRUCTURE_SERVICES)('NFR-G30: %s publishes no port on the host', (service) => {
+    expect(hostBindings(service)).toEqual([]);
+  });
+
+  it.each(INFRASTRUCTURE_SERVICES)(
+    'NFR-G30: only the development override publishes the ports of %s, on 127.0.0.1',
+    (service) => {
+      const hostIps = composeConfig('docker-compose.yml', 'docker-compose.dev.yml').services[
+        service
+      ]?.ports?.map((port) => port.host_ip);
+
+      expect(composeConfig('docker-compose.yml').services[service]?.ports).toBeUndefined();
+      expect(new Set(hostIps)).toEqual(new Set(['127.0.0.1']));
+    },
+  );
+
+  it('NFR-G29: the gateway is the only service on both the edge and the backend networks', () => {
+    expect(networksOf('gateway')).toEqual(['backend', 'edge']);
+  });
+
+  it('NFR-G29: the edge proxy is only on the edge network', () => {
+    expect(networksOf('edge')).toEqual(['edge']);
+  });
+
+  it.each(BACKEND_ONLY)('NFR-G29: %s is only on the backend network', (service) => {
+    expect(networksOf(service)).toEqual(['backend']);
+  });
+
+  it('NFR-G29: from the edge network the gateway resolves, and identity and the databases do not', () => {
+    expect(resolvesFrom('edge', 'gateway')).toBe(true);
+    expect(resolvesFrom('edge', 'identity')).toBe(false);
+    expect(resolvesFrom('edge', 'postgres')).toBe(false);
+    expect(resolvesFrom('edge', 'redis-identity')).toBe(false);
   });
 });

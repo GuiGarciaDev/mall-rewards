@@ -15,7 +15,7 @@
   "scripts": {
     "prepare": "husky && npm run prisma:generate",
     "setup": "tsx scripts/setup.ts",
-    "infra:up": "docker compose up -d --wait postgres mongo redis rabbitmq",
+    "infra:up": "docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d --wait postgres mongo redis-identity redis-gateway rabbitmq",
     "infra:down": "docker compose down",
     "prisma:generate": "prisma generate --config apps/identity/prisma.config.ts",
     "identity:migrate": "node --env-file-if-exists=.env node_modules/prisma/build/index.js migrate deploy --config apps/identity/prisma.config.ts",

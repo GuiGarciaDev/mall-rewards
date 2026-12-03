@@ -171,19 +171,19 @@ The project runs only locally, but it is built as if it were going to be deploye
 
 **Deliverables**
 
-- **Edge proxy** (Nginx) in compose: TLS termination, HTTP → HTTPS redirect, HSTS, `X-Forwarded-For` set with `$proxy_add_x_forwarded_for`, the only container with published ports (`127.0.0.1:8443` and `127.0.0.1:8080` for the redirect).
-- **Local certificate authority:** `npm run setup` generates, once, a local CA and a server certificate signed by it for `localhost` and `127.0.0.1` (openssl or mkcert), under `keys/edge/` (not versioned). Nginx mounts the server certificate and key; the CA certificate `keys/edge/ca.crt` is what `curl --cacert` and the E2E tests trust. No test disables certificate verification (`rejectUnauthorized: false`).
+- **Edge proxy** (Nginx) in compose: TLS termination, HTTP → HTTPS redirect, HSTS, `X-Forwarded-For` overwritten with the address the edge saw (`$remote_addr`), since it is the first hop under our control; the only container with published ports (`127.0.0.1:8443` and `127.0.0.1:8080` for the redirect).
+- **Local certificate authority:** `npm run setup` generates, once, a local CA and a server certificate signed by it for `localhost` and `127.0.0.1`, with openssl in a throwaway Alpine container, under `keys/edge/` (not versioned). The CA's private key is deleted after signing. Nginx mounts the server certificate and key; the CA certificate `keys/edge/ca.crt` is what `curl --cacert` and the E2E tests trust. No test disables certificate verification (`rejectUnauthorized: false`).
 - **Coarse edge limit:** Nginx `limit_req` per client IP in a fixed-size shared memory zone (no Redis), answering 429 above a generous rate. It only absorbs floods before they reach the gateway; it does not replace NFR-GW01, because the edge cannot read the JWT (no per-user limit) and each Nginx instance counts on its own.
 - **One Redis per service:** `redis-gateway` (rate limit counters) runs with `maxmemory` and `maxmemory-policy volatile-ttl`, so under pressure it evicts the counters closest to expiring; `redis-identity` (refresh token families) runs with `noeviction`, so it rejects writes instead of dropping a session. A flood that fills the rate limit can never evict a session.
-- **Trusted proxies** (`GATEWAY_TRUSTED_PROXIES`, CIDR list): the client IP is the rightmost address of `X-Forwarded-For` that is not a trusted proxy; with no trusted proxy configured the socket address is used, as today. The edge network gets a fixed subnet so it can be trusted.
-- **Networks:** `edge` (edge proxy, gateway) and `backend` (gateway, services, PostgreSQL, Mongo, the Redis instances, RabbitMQ). The edge proxy cannot reach a service or a database directly.
+- **Trusted proxies** (`GATEWAY_TRUSTED_PROXIES`, CIDR list): the client IP is the rightmost address of `X-Forwarded-For` that is not a trusted proxy; with no trusted proxy configured the socket address is used, as today. The edge network gets a fixed subnet and the edge proxy a fixed address, which is the only one trusted: published ports reach Nginx from the network's gateway address, so trusting the whole subnet would let a client's own header through.
+- **Networks:** `edge` (edge proxy, gateway) and `backend` (gateway, services, PostgreSQL, Mongo, the Redis instances, RabbitMQ). The edge proxy cannot reach a service or a database directly. Neither network is `internal` locally, since an internal network cannot publish the development override's ports.
 - **Migration jobs:** a `migrate` target in each Dockerfile that has migrations, run as a one-off compose service; the service `depends_on` it with `service_completed_successfully`. The admin seed runs the same way.
 - **Development override:** `docker-compose.dev.yml` publishes the infrastructure ports on `127.0.0.1` for host-run services, Testcontainers-free debugging and the Phase 1 E2E; `npm run infra:up` uses it, `npm run setup` does not.
 - **Fallback limiter:** an in-memory counter implementing `RateLimitCounter` (the same contract suite as the Redis one), used while a circuit breaker around Redis is open. The breaker reuses `CircuitBreaker` from the gateway domain. Its memory is bounded:
   - each entry expires with its window, and a periodic sweep removes expired windows (expiring at the end of the window loses nothing: the rule is per window);
   - a maximum number of entries; when it is reached, the oldest entry is dropped, so a flood of distinct addresses costs at most a few extra attempts, never the process;
   - IPv6 clients are keyed by their `/64` prefix, since one client usually holds the whole prefix.
-- **ADR:** Nginx edge proxy, local CA and networks; edge limit vs gateway limit; one Redis per service; trusted proxies; single audience (risk 4: one first-party client and authorization by role make per-service audiences pure overhead; revisit when a third-party client or a per-service scope appears).
+- **ADRs:** 0012 for the Nginx edge proxy, local CA and networks; edge limit vs gateway limit; one Redis per service; trusted proxies and the fallback limiter. 0011 for the single audience (risk 4: one first-party client and authorization by role make per-service audiences pure overhead; revisit when a third-party client or a per-service scope appears).
 
 **Tests**
 
@@ -198,7 +198,7 @@ The project runs only locally, but it is built as if it were going to be deploye
   - NFR-G31: `CONFIG GET maxmemory-policy` reads `volatile-ttl` on `redis-gateway` and `noeviction` on `redis-identity`; after filling `redis-gateway` to its `maxmemory` with rate limit keys, a session created before still refreshes;
   - `docker inspect`: only the edge proxy has host port bindings; the gateway is on both networks, every other service only on `backend`;
   - from the edge proxy container, the identity service and PostgreSQL do not resolve or do not connect;
-  - the migration job exits 0 and identity starts only after it.
+  - the migration and seed jobs exit 0 and identity, recreated by the test, starts only after both finished.
 
 **Parallelism:** independent of Phase 2B and Phase 3.
 

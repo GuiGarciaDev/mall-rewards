@@ -1,4 +1,3 @@
-import type { Clock } from '@mall/kernel';
 import type {
   AccessTokenVerifier,
   RateLimitCounter,
@@ -10,6 +9,8 @@ import type {
 } from '../src/application/ports';
 import type { WindowUsage } from '../src/domain/rate-limit';
 
+export { InMemoryRateLimitCounter } from '../src/infra/memory/in-memory-rate-limit.counter';
+
 export class FakeTokenVerifier implements AccessTokenVerifier {
   private readonly users = new Map<string, VerifiedUser>();
 
@@ -20,23 +21,6 @@ export class FakeTokenVerifier implements AccessTokenVerifier {
   verify(token: string): Promise<VerifiedUser> {
     const user = this.users.get(token);
     return user === undefined ? Promise.reject(new Error('invalid token')) : Promise.resolve(user);
-  }
-}
-
-export class InMemoryRateLimitCounter implements RateLimitCounter {
-  private readonly windows = new Map<string, { count: number; endsAt: number }>();
-
-  constructor(private readonly clock: Clock) {}
-
-  increment(key: string, windowMs: number): Promise<WindowUsage> {
-    const now = this.clock.now().getTime();
-    const current = this.windows.get(key);
-    const window =
-      current === undefined || current.endsAt <= now
-        ? { count: 1, endsAt: now + windowMs }
-        : { count: current.count + 1, endsAt: current.endsAt };
-    this.windows.set(key, window);
-    return Promise.resolve({ count: window.count, resetInMs: window.endsAt - now });
   }
 }
 

@@ -19,7 +19,7 @@ describe('identity startup', () => {
     expect(result.status).toBe(1);
     expect(result.stderr).toContain('identity failed to start');
     expect(result.stderr).toMatch(/IDENTITY_DATABASE_URL: /);
-    expect(result.stderr).toMatch(/REDIS_URL: /);
+    expect(result.stderr).toMatch(/IDENTITY_REDIS_URL: /);
     expect(result.stderr).toMatch(/IDENTITY_JWT_PRIVATE_KEY: /);
   });
 });

@@ -10,23 +10,28 @@ const optionalServiceUrl = z.preprocess(
   (value) => (value === '' ? undefined : value),
   serviceUrl.optional(),
 );
-const origins = z
+const commaSeparated = z
   .string()
   .default('')
   .transform((value) =>
     value
       .split(',')
-      .map((origin) => origin.trim())
-      .filter((origin) => origin !== ''),
-  )
-  .pipe(z.array(z.url({ protocol: /^https?$/ }).refine((url) => new URL(url).origin === url)));
+      .map((item) => item.trim())
+      .filter((item) => item !== ''),
+  );
+const origins = commaSeparated.pipe(
+  z.array(z.url({ protocol: /^https?$/ }).refine((url) => new URL(url).origin === url)),
+);
+const trustedProxies = commaSeparated.pipe(
+  z.array(z.union([z.ipv4(), z.ipv6(), z.cidrv4(), z.cidrv6()])),
+);
 
 const MINUTE_MS = 60_000;
 
 export const gatewayConfigSchema = z
   .object({
     GATEWAY_PORT: port.default(3000),
-    REDIS_URL: z.url({ protocol: /^rediss?$/ }),
+    GATEWAY_REDIS_URL: z.url({ protocol: /^rediss?$/ }),
     IDENTITY_URL: serviceUrl,
     PURCHASES_URL: optionalServiceUrl,
     WALLET_URL: optionalServiceUrl,
@@ -39,7 +44,11 @@ export const gatewayConfigSchema = z
     GATEWAY_CIRCUIT_OPEN_MS: positiveInteger.default(30_000),
     GATEWAY_RATE_LIMIT_PER_MINUTE: positiveInteger.default(100),
     GATEWAY_LOGIN_RATE_LIMIT_PER_MINUTE: positiveInteger.default(10),
+    GATEWAY_RATE_LIMIT_STORE_FAILURE_THRESHOLD: positiveInteger.default(3),
+    GATEWAY_RATE_LIMIT_STORE_OPEN_MS: positiveInteger.default(5_000),
+    GATEWAY_RATE_LIMIT_FALLBACK_MAX_ENTRIES: positiveInteger.default(100_000),
     GATEWAY_CORS_ORIGINS: origins,
+    GATEWAY_TRUSTED_PROXIES: trustedProxies,
     LOG_LEVEL: z
       .enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent'])
       .default('info'),
@@ -57,13 +66,24 @@ export const gatewayConfigSchema = z
     }
     return {
       port: env.GATEWAY_PORT,
-      redisUrl: env.REDIS_URL,
+      redisUrl: env.GATEWAY_REDIS_URL,
       logLevel: env.LOG_LEVEL,
       corsOrigins: env.GATEWAY_CORS_ORIGINS,
+      trustedProxies: env.GATEWAY_TRUSTED_PROXIES,
       jwt: {
         jwksUrl: env.GATEWAY_JWKS_URL ?? `${env.IDENTITY_URL}/.well-known/jwks.json`,
         issuer: env.JWT_ISSUER,
         audience: env.JWT_AUDIENCE,
+      },
+      rateLimitStore: {
+        circuitBreaker: {
+          failureThreshold: env.GATEWAY_RATE_LIMIT_STORE_FAILURE_THRESHOLD,
+          openDurationMs: env.GATEWAY_RATE_LIMIT_STORE_OPEN_MS,
+        },
+        fallback: {
+          maxEntries: env.GATEWAY_RATE_LIMIT_FALLBACK_MAX_ENTRIES,
+          sweepIntervalMs: MINUTE_MS,
+        },
       },
       forwarding: {
         upstreams,

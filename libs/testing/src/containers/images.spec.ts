@@ -7,15 +7,25 @@ interface ComposeFile {
   services: Record<string, { image?: string }>;
 }
 
-describe('IMAGES', () => {
-  const compose = parse(
-    readFileSync(path.resolve(__dirname, '../../../../docker-compose.yml'), 'utf8'),
-  ) as ComposeFile;
+const compose = parse(
+  readFileSync(path.resolve(__dirname, '../../../../docker-compose.yml'), 'utf8'),
+) as ComposeFile;
 
+/** Images of the compose services of one kind: `redis` covers `redis-identity` and `redis-gateway`. */
+function composeImagesOf(kind: string): (string | undefined)[] {
+  return Object.entries(compose.services)
+    .filter(([name]) => name === kind || name.startsWith(`${kind}-`))
+    .map(([, service]) => service.image);
+}
+
+describe('IMAGES', () => {
   it.each(Object.entries(IMAGES))(
-    'uses the same %s image as docker-compose so tests run against the local stack versions',
-    (service, image) => {
-      expect(compose.services[service]?.image).toBe(image);
+    'uses the same %s image as every matching docker-compose service, so tests run against the local stack versions',
+    (kind, image) => {
+      const images = composeImagesOf(kind);
+
+      expect(images.length).toBeGreaterThan(0);
+      expect(images).toEqual(images.map(() => image));
     },
   );
 });

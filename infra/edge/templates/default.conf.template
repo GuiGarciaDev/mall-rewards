@@ -1,0 +1,64 @@
+# Edge proxy (NFR-G28, NFR-GW09): terminates TLS and forwards plain HTTP to the gateway on the
+# edge network. ${EDGE_HTTPS_PUBLISHED_PORT} is filled in by the image's envsubst at start.
+
+# A coarse per-address limit in fixed memory: 10 MB holds about 160,000 addresses. It only
+# absorbs floods; the per-user and per-login limits stay in the gateway (NFR-GW01).
+limit_req_zone $binary_remote_addr zone=per_address:10m rate=20r/s;
+limit_req_status 429;
+
+server_tokens off;
+
+server {
+    listen 8080;
+
+    location = /healthz {
+        access_log off;
+        default_type text/plain;
+        return 200 'ok';
+    }
+
+    location / {
+        return 308 https://$host:${EDGE_HTTPS_PUBLISHED_PORT}$request_uri;
+    }
+}
+
+server {
+    listen 8443 ssl;
+    http2 on;
+
+    ssl_certificate /etc/nginx/certs/server.crt;
+    ssl_certificate_key /etc/nginx/certs/server.key;
+    ssl_protocols TLSv1.2 TLSv1.3;
+    ssl_prefer_server_ciphers off;
+
+    # The edge owns transport security: the gateway's header is replaced, never duplicated.
+    proxy_hide_header Strict-Transport-Security;
+    add_header Strict-Transport-Security 'max-age=31536000' always;
+
+    # The gateway enforces the 1 MiB limit with a problem details answer (NFR-GW04).
+    client_max_body_size 2m;
+
+    error_page 429 = @too_many_requests;
+
+    location / {
+        limit_req zone=per_address burst=40 nodelay;
+
+        proxy_pass http://gateway:3000;
+        proxy_http_version 1.1;
+        proxy_set_header Connection '';
+        proxy_set_header Host $http_host;
+        # The first hop under our control: what the client sent in this header is discarded.
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header X-Forwarded-Proto $scheme;
+    }
+
+    location @too_many_requests {
+        # add_header here replaces the server's, so HSTS is repeated.
+        add_header Strict-Transport-Security 'max-age=31536000' always;
+        add_header Retry-After 1 always;
+        # Without types, the extension of the request (jwks.json) would choose the content type.
+        types { }
+        default_type application/problem+json;
+        return 429 '{"type":"about:blank","title":"Too Many Requests","status":429,"detail":"Too many requests from this address."}';
+    }
+}

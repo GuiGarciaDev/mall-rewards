@@ -1,9 +1,11 @@
 import type { NestExpressApplication } from '@nestjs/platform-express';
-import { FixedClock, startRedis } from '@mall/testing';
+import { eventually, FixedClock, startRedis } from '@mall/testing';
 import type { StartedRedisContainer } from '@testcontainers/redis';
 import type { Redis } from 'ioredis';
+import { spawnSync } from 'node:child_process';
 import { request as httpRequest } from 'node:http';
 import { MAX_BODY_BYTES } from '../src/infra/create-app';
+import { RATE_LIMIT_REDIS_OPTIONS } from '../src/infra/redis/redis-rate-limit.counter';
 import {
   closedPort,
   connectGatewayRedis,
@@ -14,6 +16,17 @@ import {
   testConfig,
   type TokenFactory,
 } from './support';
+
+function docker(
+  command: string,
+  container: string,
+  options: { allowFailure?: boolean } = {},
+): void {
+  const result = spawnSync('docker', [command, container], { encoding: 'utf8' });
+  if (result.status !== 0 && options.allowFailure !== true) {
+    throw new Error(`docker ${command} failed: ${result.stderr}`);
+  }
+}
 
 const ALLOWED_ORIGIN = 'https://app.mall.test';
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
@@ -30,7 +43,7 @@ describe('gateway against real upstreams and Redis', () => {
 
   function env(overrides: Record<string, string> = {}): Record<string, string> {
     return {
-      REDIS_URL: redisUrl,
+      GATEWAY_REDIS_URL: redisUrl,
       IDENTITY_URL: identity.url,
       PURCHASES_URL: purchases.url,
       GATEWAY_UPSTREAM_TIMEOUT_MS: '500',
@@ -52,10 +65,10 @@ describe('gateway against real upstreams and Redis', () => {
     return started.url;
   }
 
-  const login = (url: string) =>
+  const login = (url: string, headers: Record<string, string> = {}) =>
     fetch(`${url}/api/auth/login`, {
       method: 'POST',
-      headers: { 'content-type': 'application/json' },
+      headers: { 'content-type': 'application/json', ...headers },
       body: '{"email":"ana@example.com","password":"wrong"}',
     });
 
@@ -371,20 +384,103 @@ describe('gateway against real upstreams and Redis', () => {
       expect((await me(other)).status).toBe(200);
     });
 
-    it('NFR-GW01 NFR-G18: keeps serving, without limits and still ready, while Redis is unavailable', async () => {
+    it('NFR-GW06: behind a trusted proxy, each forwarded client gets its own login bucket', async () => {
+      const url = await extraGateway({ GATEWAY_TRUSTED_PROXIES: '127.0.0.1' });
+      const from = (client: string) => ({ 'x-forwarded-for': `6.6.6.6, ${client}` });
+
+      const first = [];
+      for (let i = 0; i < 11; i += 1) {
+        first.push((await login(url, from('203.0.113.1'))).status);
+      }
+      const other = await login(url, from('203.0.113.2'));
+
+      expect(first).toEqual([...Array.from({ length: 10 }, () => 200), 429]);
+      expect(other.status).toBe(200);
+      expect(identity.received.map((request) => request.headers['x-forwarded-for'])).toEqual([
+        ...Array.from({ length: 10 }, () => '203.0.113.1'),
+        '203.0.113.2',
+      ]);
+      expect(await redis.get('gateway:rate-limit:login:ip:203.0.113.1')).toBe('11');
+      expect(await redis.get('gateway:rate-limit:login:ip:127.0.0.1')).toBeNull();
+    });
+
+    it('NFR-GW06: from an untrusted address the header is ignored and every client shares the socket bucket', async () => {
+      const statuses = [];
+      for (let i = 0; i < 11; i += 1) {
+        statuses.push(
+          (await login(gateway.url, { 'x-forwarded-for': `203.0.113.${String(i)}` })).status,
+        );
+      }
+
+      expect(statuses).toEqual([...Array.from({ length: 10 }, () => 200), 429]);
+      expect(await redis.get('gateway:rate-limit:login:ip:127.0.0.1')).toBe('11');
+    });
+
+    it('NFR-GW06: passes on the protocol a trusted proxy reports, and not one a client claims', async () => {
+      const url = await extraGateway({ GATEWAY_TRUSTED_PROXIES: '127.0.0.1' });
+
+      await login(url, { 'x-forwarded-proto': 'https' });
+      await login(gateway.url, { 'x-forwarded-proto': 'https' });
+
+      expect(identity.received.map((request) => request.headers['x-forwarded-proto'])).toEqual([
+        'https',
+        'http',
+      ]);
+    });
+
+    it('NFR-GW07 NFR-G18: with Redis stopped, still limits logins per instance and stays ready, degraded', async () => {
       const unavailable = await connectGatewayRedis(redisUrl);
       unavailable.disconnect();
       const url = await extraGateway({}, { redis: unavailable });
 
       const statuses = [];
-      for (let i = 0; i < 12; i += 1) {
+      for (let i = 0; i < 11; i += 1) {
         statuses.push((await login(url)).status);
       }
       const ready = await fetch(`${url}/health/ready`);
 
-      expect(statuses).toEqual(Array.from({ length: 12 }, () => 200));
+      expect(statuses).toEqual([...Array.from({ length: 10 }, () => 200), 429]);
+      expect(identity.received).toHaveLength(10);
       expect(ready.status).toBe(200);
       expect(await ready.json()).toEqual({ status: 'degraded', checks: { redis: 'down' } });
+    });
+
+    it('NFR-GW07: with Redis hanging, stops waiting on it once the breaker opens, and counts in Redis again when it is back', async () => {
+      const hanging = await startRedis();
+      const admin = await connectRedis(hanging.getConnectionUrl());
+      try {
+        const url = await extraGateway(
+          { GATEWAY_RATE_LIMIT_STORE_OPEN_MS: '1000' },
+          { redis: await connectRedis(hanging.getConnectionUrl(), RATE_LIMIT_REDIS_OPTIONS) },
+        );
+        docker('pause', hanging.getId());
+
+        const durations = [];
+        const statuses = [];
+        for (let i = 0; i < 6; i += 1) {
+          const startedAt = performance.now();
+          statuses.push((await login(url)).status);
+          durations.push(performance.now() - startedAt);
+        }
+        docker('unpause', hanging.getId());
+
+        expect(statuses).toEqual(Array.from({ length: 6 }, () => 200));
+        // Each login counts in two buckets, so the breaker's third failure comes on the second
+        // request: until then each bucket waits out the command timeout.
+        expect(durations[0]).toBeGreaterThanOrEqual(2 * RATE_LIMIT_REDIS_OPTIONS.commandTimeout);
+        expect(durations[1]).toBeGreaterThanOrEqual(RATE_LIMIT_REDIS_OPTIONS.commandTimeout);
+        expect(Math.max(...durations.slice(2))).toBeLessThan(100);
+        await eventually(async () => {
+          await login(url);
+          expect(Number(await admin.get('gateway:rate-limit:login:ip:127.0.0.1'))).toBeGreaterThan(
+            0,
+          );
+        });
+      } finally {
+        admin.disconnect();
+        docker('unpause', hanging.getId(), { allowFailure: true });
+        await hanging.stop();
+      }
     });
   });
 

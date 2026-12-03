@@ -10,8 +10,6 @@ services:
       IDENTITY_DB_PASSWORD: ${IDENTITY_DB_PASSWORD}
       PURCHASES_DB_PASSWORD: ${PURCHASES_DB_PASSWORD}
       WALLET_DB_PASSWORD: ${WALLET_DB_PASSWORD}
-    ports:
-      - '127.0.0.1:5432:5432'
     volumes:
       - postgres-data:/var/lib/postgresql
       - ./infra/postgres/init-databases.sh:/docker-entrypoint-initdb.d/10-init-databases.sh:ro
@@ -20,12 +18,12 @@ services:
       interval: 5s
       timeout: 5s
       retries: 20
+    networks:
+      - backend
 
   mongo:
     image: mongo:8
     command: ['--replSet', 'rs0', '--bind_ip_all']
-    ports:
-      - '127.0.0.1:27017:27017'
     volumes:
       - mongo-data:/data/db
     healthcheck:
@@ -39,30 +37,64 @@ services:
       timeout: 10s
       retries: 20
       start_period: 10s
+    networks:
+      - backend
 
-  redis:
+  # One Redis per service, so pressure on one never costs the other its data (NFR-G31).
+  redis-identity:
     image: redis:8-alpine
-    command: ['redis-server', '--requirepass', '${REDIS_PASSWORD}']
-    ports:
-      - '127.0.0.1:6379:6379'
+    # Refresh token families: rejecting a write is recoverable, silently dropping a session is not.
+    command:
+      - redis-server
+      - --requirepass
+      - ${IDENTITY_REDIS_PASSWORD}
+      - --maxmemory
+      - 256mb
+      - --maxmemory-policy
+      - noeviction
     volumes:
-      - redis-data:/data
+      - redis-identity-data:/data
     healthcheck:
       test: ['CMD-SHELL', 'REDISCLI_AUTH="$$REDIS_PASSWORD" redis-cli ping | grep -q PONG']
       interval: 5s
       timeout: 5s
       retries: 20
     environment:
-      REDIS_PASSWORD: ${REDIS_PASSWORD}
+      REDIS_PASSWORD: ${IDENTITY_REDIS_PASSWORD}
+    networks:
+      - backend
+
+  redis-gateway:
+    image: redis:8-alpine
+    # Rate limit counters: bounded, never persisted, and under pressure the ones closest to
+    # expiring go first.
+    command:
+      - redis-server
+      - --requirepass
+      - ${GATEWAY_REDIS_PASSWORD}
+      - --maxmemory
+      - 64mb
+      - --maxmemory-policy
+      - volatile-ttl
+      - --save
+      - ''
+      - --appendonly
+      - 'no'
+    healthcheck:
+      test: ['CMD-SHELL', 'REDISCLI_AUTH="$$REDIS_PASSWORD" redis-cli ping | grep -q PONG']
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    environment:
+      REDIS_PASSWORD: ${GATEWAY_REDIS_PASSWORD}
+    networks:
+      - backend
 
   rabbitmq:
     image: rabbitmq:4-management-alpine
     environment:
       RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER}
       RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD}
-    ports:
-      - '127.0.0.1:5672:5672'
-      - '127.0.0.1:15672:15672'
     volumes:
       - rabbitmq-data:/var/lib/rabbitmq
     healthcheck:
@@ -71,6 +103,40 @@ services:
       timeout: 10s
       retries: 20
       start_period: 20s
+    networks:
+      - backend
+
+  # One-off jobs, as a deployment runs them: identity starts only after both exit 0.
+  identity-migrate:
+    build:
+      context: .
+      dockerfile: apps/identity/Dockerfile
+      target: migrate
+    image: mall-rewards/identity-migrate:local
+    environment:
+      IDENTITY_DATABASE_URL: postgresql://identity:${IDENTITY_DB_PASSWORD}@postgres:5432/identity
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - backend
+
+  identity-seed:
+    build:
+      context: .
+      dockerfile: apps/identity/Dockerfile
+    image: mall-rewards/identity:local
+    command: ['node', 'apps/identity/dist/seed.js']
+    environment:
+      IDENTITY_DATABASE_URL: postgresql://identity:${IDENTITY_DB_PASSWORD}@postgres:5432/identity
+      IDENTITY_ADMIN_NAME: ${IDENTITY_ADMIN_NAME}
+      IDENTITY_ADMIN_EMAIL: ${IDENTITY_ADMIN_EMAIL}
+      IDENTITY_ADMIN_PASSWORD: ${IDENTITY_ADMIN_PASSWORD}
+    depends_on:
+      identity-migrate:
+        condition: service_completed_successfully
+    networks:
+      - backend
 
   # Application services: no published ports, reachable only through the gateway.
   identity:
@@ -80,16 +146,18 @@ services:
     image: mall-rewards/identity:local
     environment:
       IDENTITY_DATABASE_URL: postgresql://identity:${IDENTITY_DB_PASSWORD}@postgres:5432/identity
-      REDIS_URL: redis://:${REDIS_PASSWORD}@redis:6379
+      IDENTITY_REDIS_URL: redis://:${IDENTITY_REDIS_PASSWORD}@redis-identity:6379
       IDENTITY_JWT_PRIVATE_KEY: ${IDENTITY_JWT_PRIVATE_KEY:?run npm run setup to generate the signing key}
       JWT_ISSUER: ${JWT_ISSUER}
       JWT_AUDIENCE: ${JWT_AUDIENCE}
       LOG_LEVEL: ${LOG_LEVEL}
     depends_on:
-      postgres:
+      identity-seed:
+        condition: service_completed_successfully
+      redis-identity:
         condition: service_healthy
-      redis:
-        condition: service_healthy
+    networks:
+      - backend
 
   gateway:
     build:
@@ -97,22 +165,60 @@ services:
       dockerfile: apps/gateway/Dockerfile
     image: mall-rewards/gateway:local
     environment:
-      REDIS_URL: redis://:${REDIS_PASSWORD}@redis:6379
+      GATEWAY_REDIS_URL: redis://:${GATEWAY_REDIS_PASSWORD}@redis-gateway:6379
       IDENTITY_URL: http://identity:3001
       JWT_ISSUER: ${JWT_ISSUER}
       JWT_AUDIENCE: ${JWT_AUDIENCE}
       GATEWAY_CORS_ORIGINS: ${GATEWAY_CORS_ORIGINS}
+      # Only the edge proxy's own address: anything else on the edge network, including the
+      # address published ports arrive from, cannot set the client address.
+      GATEWAY_TRUSTED_PROXIES: 10.250.0.10
       LOG_LEVEL: ${LOG_LEVEL}
-    ports:
-      - '127.0.0.1:${GATEWAY_PUBLISHED_PORT}:3000'
     depends_on:
       identity:
         condition: service_healthy
-      redis:
+      redis-gateway:
         condition: service_healthy
+    networks:
+      - edge
+      - backend
+
+  # The only container with published ports (NFR-GW03).
+  edge:
+    image: nginxinc/nginx-unprivileged:1.29-alpine
+    environment:
+      EDGE_HTTPS_PUBLISHED_PORT: ${EDGE_HTTPS_PUBLISHED_PORT}
+    ports:
+      - '127.0.0.1:${EDGE_HTTPS_PUBLISHED_PORT}:8443'
+      - '127.0.0.1:${EDGE_HTTP_PUBLISHED_PORT}:8080'
+    volumes:
+      - ./infra/edge/templates:/etc/nginx/templates:ro
+      - ./keys/edge/server.crt:/etc/nginx/certs/server.crt:ro
+      - ./keys/edge/server.key:/etc/nginx/certs/server.key:ro
+    healthcheck:
+      test: ['CMD', 'wget', '-q', '-O', '/dev/null', 'http://127.0.0.1:8080/healthz']
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    depends_on:
+      gateway:
+        condition: service_healthy
+    networks:
+      edge:
+        ipv4_address: 10.250.0.10
 
 volumes:
   postgres-data:
   mongo-data:
-  redis-data:
+  redis-identity-data:
   rabbitmq-data:
+
+networks:
+  # Edge proxy and gateway. A fixed subnet, so the gateway can trust the proxy's address.
+  edge:
+    ipam:
+      config:
+        - subnet: 10.250.0.0/24
+  # Gateway, services, jobs, databases and broker. Not internal: the development override
+  # publishes infrastructure ports, which an internal network cannot.
+  backend:

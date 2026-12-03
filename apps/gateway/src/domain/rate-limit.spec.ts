@@ -1,4 +1,4 @@
-import { bucketsFor, decide, type RateLimitPolicy } from './rate-limit';
+import { addressKey, bucketsFor, decide, type RateLimitPolicy } from './rate-limit';
 
 const policy: RateLimitPolicy = {
   perClient: { limit: 100, windowMs: 60_000 },
@@ -78,5 +78,45 @@ describe('bucketsFor', () => {
     expect(
       bucketsFor({ method, path, clientIp: '10.0.0.1', userId: undefined }, policy),
     ).toHaveLength(1);
+  });
+});
+
+describe('addressKey', () => {
+  it('NFR-GW07: keeps an IPv4 address as it is', () => {
+    expect(addressKey('203.0.113.9')).toBe('203.0.113.9');
+    expect(addressKey('unknown')).toBe('unknown');
+  });
+
+  it('NFR-GW07: keys an IPv6 address by its /64 prefix, since one client holds the whole prefix', () => {
+    expect(addressKey('2001:db8:1:2:aaaa:bbbb:cccc:dddd')).toBe('2001:db8:1:2::/64');
+    expect(addressKey('2001:db8:1:2::1')).toBe('2001:db8:1:2::/64');
+    expect(addressKey('2001:db8:1:2:ffff:ffff:ffff:ffff')).toBe('2001:db8:1:2::/64');
+  });
+
+  it('NFR-GW07: tells apart addresses whose /64 prefixes differ by one bit', () => {
+    expect(addressKey('2001:db8:1:3::1')).toBe('2001:db8:1:3::/64');
+  });
+
+  it('NFR-GW07: expands compressed zeros on either side of the prefix', () => {
+    expect(addressKey('2001:db8::1')).toBe('2001:db8:0:0::/64');
+    expect(addressKey('::1')).toBe('0:0:0:0::/64');
+    expect(addressKey('fe80::')).toBe('fe80:0:0:0::/64');
+    expect(addressKey('2001:db8:1:2:3::')).toBe('2001:db8:1:2::/64');
+    expect(addressKey('::a:b:c:d:e')).toBe('0:0:0:a::/64');
+    expect(addressKey('1::a:b:c:d:e')).toBe('1:0:0:a::/64');
+  });
+
+  it('NFR-GW07: writes the same prefix the same way, whatever the spelling', () => {
+    expect(addressKey('2001:0DB8:0001:0002::1')).toBe('2001:db8:1:2::/64');
+    expect(addressKey('fe80::1%eth0')).toBe('fe80:0:0:0::/64');
+  });
+
+  it('NFR-GW07: limits anonymous requests and logins of one IPv6 /64 together', () => {
+    expect(
+      bucketsFor(
+        { method: 'POST', path: '/api/auth/login', clientIp: '2001:db8:1:2::9', userId: undefined },
+        policy,
+      ).map((bucket) => bucket.key),
+    ).toEqual(['ip:2001:db8:1:2::/64', 'login:ip:2001:db8:1:2::/64']);
   });
 });

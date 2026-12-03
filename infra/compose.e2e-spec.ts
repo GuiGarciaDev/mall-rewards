@@ -1,104 +1,105 @@
-import amqp from 'amqplib';
-import { Redis } from 'ioredis';
-import { MongoClient } from 'mongodb';
+import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
-import { createConnection } from 'node:net';
 import path from 'node:path';
 import { parseEnv } from 'node:util';
-import { Client } from 'pg';
 
-const env = parseEnv(readFileSync(path.resolve(__dirname, '../.env'), 'utf8'));
+const root = path.resolve(__dirname, '..');
+const env = parseEnv(readFileSync(path.join(root, '.env'), 'utf8'));
 
 function required(name: string): string {
   const value = env[name];
   if (value === undefined) {
-    throw new Error(`${name} is missing from .env`);
+    throw new Error(`${name} is missing from .env; run npm run setup`);
   }
   return value;
 }
 
-function postgres(user: string, database: string): Client {
-  return new Client({
-    host: '127.0.0.1',
-    port: 5432,
-    user,
-    database,
-    password: required(`${user.toUpperCase()}_DB_PASSWORD`),
+interface ExecResult {
+  status: number | null;
+  stdout: string;
+  stderr: string;
+}
+
+/**
+ * Runs a command inside a service container. The infrastructure publishes no port outside the
+ * development override (NFR-G30), so these checks connect from inside the stack.
+ */
+function exec(service: string, command: string[], environment: Record<string, string> = {}) {
+  const variables = Object.entries(environment).flatMap(([name, value]) => [
+    '-e',
+    `${name}=${value}`,
+  ]);
+  const result = spawnSync('docker', ['compose', 'exec', '-T', ...variables, service, ...command], {
+    cwd: root,
+    encoding: 'utf8',
+    timeout: 60_000,
   });
+  return { status: result.status, stdout: result.stdout.trim(), stderr: result.stderr.trim() };
+}
+
+function psql(user: string, database: string): ExecResult {
+  // Over TCP, so the password is checked; the local socket of the image trusts every user.
+  return exec(
+    'postgres',
+    ['psql', '-h', '127.0.0.1', '-U', user, '-d', database, '-tAc', 'SELECT current_database()'],
+    { PGPASSWORD: required(`${user.toUpperCase()}_DB_PASSWORD`) },
+  );
 }
 
 describe('local infrastructure started by npm run setup', () => {
-  it('NFR-G25: exposes one PostgreSQL database per service, isolated from each other', async () => {
-    const own = postgres('purchases', 'purchases');
-    await own.connect();
-    try {
-      const result = await own.query<{ current_database: string }>('SELECT current_database()');
-      expect(result.rows[0]?.current_database).toBe('purchases');
-    } finally {
-      await own.end();
-    }
+  it('NFR-G25: exposes one PostgreSQL database per service, isolated from each other', () => {
+    const own = psql('purchases', 'purchases');
+    const other = psql('purchases', 'wallet');
 
-    await expect(postgres('purchases', 'wallet').connect()).rejects.toMatchObject({
-      code: '42501',
+    expect(own).toMatchObject({ status: 0, stdout: 'purchases' });
+    expect(other.status).not.toBe(0);
+    expect(other.stderr).toMatch(/permission denied for database "wallet"/);
+  });
+
+  it('NFR-G25: runs MongoDB as a replica set with a writable primary for transactions', () => {
+    const script = `
+      const items = db.getSiblingDB('setup_check').items;
+      items.deleteMany({});
+      const session = db.getMongo().startSession();
+      session.withTransaction(() => {
+        const inSession = session.getDatabase('setup_check').items;
+        inSession.insertOne({ _id: 'first' });
+        inSession.insertOne({ _id: 'second' });
+      });
+      const count = items.countDocuments();
+      db.getSiblingDB('setup_check').dropDatabase();
+      print(count);
+    `;
+
+    expect(exec('mongo', ['mongosh', '--quiet', '--eval', script])).toMatchObject({
+      status: 0,
+      stdout: '2',
     });
   });
 
-  it('NFR-G25: runs MongoDB as a replica set with a writable primary for transactions', async () => {
-    const client = await MongoClient.connect(required('MONGO_URL'));
-    try {
-      const collection = client.db('setup_check').collection<{ _id: string }>('items');
-      await collection.deleteMany({});
-
-      await client.withSession((session) =>
-        session.withTransaction(async () => {
-          await collection.insertOne({ _id: 'first' }, { session });
-          await collection.insertOne({ _id: 'second' }, { session });
-        }),
-      );
-
-      expect(await collection.countDocuments()).toBe(2);
-    } finally {
-      await client.db('setup_check').dropDatabase();
-      await client.close();
-    }
-  });
-
-  it('NFR-G25: requires the configured password for Redis', async () => {
-    expect(await rawRedisReply('PING')).toMatch(/^-NOAUTH/);
-
-    const authenticated = new Redis({
-      host: '127.0.0.1',
-      port: 6379,
-      password: required('REDIS_PASSWORD'),
+  it.each([
+    ['redis-identity', 'IDENTITY_REDIS_PASSWORD'],
+    ['redis-gateway', 'GATEWAY_REDIS_PASSWORD'],
+  ])('NFR-G25 NFR-G31: %s requires its own password', (service, variable) => {
+    const anonymous = exec(service, ['redis-cli', 'PING']);
+    const authenticated = exec(service, ['redis-cli', '--no-auth-warning', 'PING'], {
+      REDISCLI_AUTH: required(variable),
     });
-    try {
-      expect(await authenticated.ping()).toBe('PONG');
-    } finally {
-      authenticated.disconnect();
-    }
+
+    expect(anonymous.stdout).toMatch(/NOAUTH/);
+    expect(authenticated.stdout).toBe('PONG');
   });
 
-  it('NFR-G25: accepts RabbitMQ connections only with the configured credentials', async () => {
-    const url = `amqp://${required('RABBITMQ_USER')}:${required('RABBITMQ_PASSWORD')}@127.0.0.1:5672`;
-    const connection = await amqp.connect(url);
-    await connection.close();
+  it('NFR-G25: accepts RabbitMQ users only with the configured credentials', () => {
+    const configured = exec('rabbitmq', [
+      'rabbitmqctl',
+      'authenticate_user',
+      required('RABBITMQ_USER'),
+      required('RABBITMQ_PASSWORD'),
+    ]);
+    const guest = exec('rabbitmq', ['rabbitmqctl', 'authenticate_user', 'guest', 'guest']);
 
-    await expect(amqp.connect('amqp://guest:guest@127.0.0.1:5672')).rejects.toThrow(
-      /ACCESS_REFUSED|403/,
-    );
+    expect(configured.status).toBe(0);
+    expect(guest.status).not.toBe(0);
   });
 });
-
-function rawRedisReply(command: string): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const socket = createConnection({ host: '127.0.0.1', port: 6379 }, () => {
-      socket.write(`${command}
-`);
-    });
-    socket.once('data', (data) => {
-      socket.destroy();
-      resolve(data.toString());
-    });
-    socket.once('error', reject);
-  });
-}

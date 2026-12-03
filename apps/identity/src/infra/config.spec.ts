@@ -5,7 +5,7 @@ const pem = '-----BEGIN PRIVATE KEY-----\nMIIB\n-----END PRIVATE KEY-----\n';
 
 const required = {
   IDENTITY_DATABASE_URL: 'postgresql://identity:secret@127.0.0.1:5432/identity',
-  REDIS_URL: 'redis://:secret@127.0.0.1:6379',
+  IDENTITY_REDIS_URL: 'redis://:secret@127.0.0.1:6379',
   IDENTITY_JWT_PRIVATE_KEY: Buffer.from(pem).toString('base64'),
 };
 
@@ -14,7 +14,7 @@ describe('loadIdentityConfig', () => {
     expect(loadIdentityConfig(required)).toEqual({
       port: 3001,
       databaseUrl: required.IDENTITY_DATABASE_URL,
-      redisUrl: required.REDIS_URL,
+      redisUrl: required.IDENTITY_REDIS_URL,
       logLevel: 'info',
       jwt: {
         privateKeyPem: pem,
@@ -48,13 +48,13 @@ describe('loadIdentityConfig', () => {
   it('NFR-G14: fails fast naming every missing variable', () => {
     expect(() => loadIdentityConfig({})).toThrow(ConfigValidationError);
     expect(() => loadIdentityConfig({})).toThrow(
-      /IDENTITY_DATABASE_URL[\s\S]*REDIS_URL[\s\S]*IDENTITY_JWT_PRIVATE_KEY/,
+      /IDENTITY_DATABASE_URL[\s\S]*IDENTITY_REDIS_URL[\s\S]*IDENTITY_JWT_PRIVATE_KEY/,
     );
   });
 
   it.each([
     ['a non-Postgres database URL', { IDENTITY_DATABASE_URL: 'mysql://127.0.0.1/identity' }],
-    ['a non-Redis cache URL', { REDIS_URL: 'http://127.0.0.1:6379' }],
+    ['a non-Redis cache URL', { IDENTITY_REDIS_URL: 'http://127.0.0.1:6379' }],
     ['port 0', { IDENTITY_PORT: '0' }],
     ['port 65536', { IDENTITY_PORT: '65536' }],
     ['a zero token TTL', { ACCESS_TOKEN_TTL_SECONDS: '0' }],
@@ -75,7 +75,7 @@ describe('loadIdentityConfig', () => {
       loadIdentityConfig({
         ...required,
         IDENTITY_PORT: '1',
-        REDIS_URL: 'rediss://cache:6380',
+        IDENTITY_REDIS_URL: 'rediss://cache:6380',
         IDENTITY_DATABASE_URL: 'postgres://db/identity',
       }).port,
     ).toBe(1);
