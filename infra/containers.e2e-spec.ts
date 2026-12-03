@@ -11,6 +11,35 @@ const INFRASTRUCTURE_SERVICES = [
   'rabbitmq',
 ] as const;
 const JOBS = ['identity-migrate', 'identity-seed'] as const;
+const BACKEND_ONLY = [...INFRASTRUCTURE_SERVICES, ...JOBS, 'identity'] as const;
+
+function networksOf(service: string): string[] {
+  const networks = JSON.parse(
+    docker('inspect', '--format', '{{json .NetworkSettings.Networks}}', containerOf(service)),
+  ) as Record<string, unknown>;
+  return Object.keys(networks)
+    .map((name) => name.replace(/^mall-rewards_/, ''))
+    .sort();
+}
+
+/** Resolves a name from a throwaway container attached to `network`, as a peer there would. */
+function resolvesFrom(network: string, host: string): boolean {
+  const result = spawnSync(
+    'docker',
+    [
+      'run',
+      '--rm',
+      '--network',
+      `mall-rewards_${network}`,
+      'node:26-alpine',
+      'node',
+      '-e',
+      `require('node:dns').lookup(${JSON.stringify(host)}, (error) => process.exit(error ? 1 : 0))`,
+    ],
+    { cwd: root, encoding: 'utf8', timeout: 60_000 },
+  );
+  return result.status === 0;
+}
 
 function docker(...args: string[]): string {
   const result = spawnSync('docker', args, { cwd: root, encoding: 'utf8', timeout: 60_000 });
@@ -131,4 +160,19 @@ describe('application containers started by npm run setup', () => {
       expect(new Set(hostIps)).toEqual(new Set(['127.0.0.1']));
     },
   );
+
+  it('NFR-G29: the gateway is the only service on both the edge and the backend networks', () => {
+    expect(networksOf('gateway')).toEqual(['backend', 'edge']);
+  });
+
+  it.each(BACKEND_ONLY)('NFR-G29: %s is only on the backend network', (service) => {
+    expect(networksOf(service)).toEqual(['backend']);
+  });
+
+  it('NFR-G29: from the edge network the gateway resolves, and identity and the databases do not', () => {
+    expect(resolvesFrom('edge', 'gateway')).toBe(true);
+    expect(resolvesFrom('edge', 'identity')).toBe(false);
+    expect(resolvesFrom('edge', 'postgres')).toBe(false);
+    expect(resolvesFrom('edge', 'redis-identity')).toBe(false);
+  });
 });

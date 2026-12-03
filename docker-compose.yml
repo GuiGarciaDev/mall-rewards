@@ -18,6 +18,8 @@ services:
       interval: 5s
       timeout: 5s
       retries: 20
+    networks:
+      - backend
 
   mongo:
     image: mongo:8
@@ -35,6 +37,8 @@ services:
       timeout: 10s
       retries: 20
       start_period: 10s
+    networks:
+      - backend
 
   # One Redis per service, so pressure on one never costs the other its data (NFR-G31).
   redis-identity:
@@ -57,6 +61,8 @@ services:
       retries: 20
     environment:
       REDIS_PASSWORD: ${IDENTITY_REDIS_PASSWORD}
+    networks:
+      - backend
 
   redis-gateway:
     image: redis:8-alpine
@@ -81,6 +87,8 @@ services:
       retries: 20
     environment:
       REDIS_PASSWORD: ${GATEWAY_REDIS_PASSWORD}
+    networks:
+      - backend
 
   rabbitmq:
     image: rabbitmq:4-management-alpine
@@ -95,6 +103,8 @@ services:
       timeout: 10s
       retries: 20
       start_period: 20s
+    networks:
+      - backend
 
   # One-off jobs, as a deployment runs them: identity starts only after both exit 0.
   identity-migrate:
@@ -108,6 +118,8 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+    networks:
+      - backend
 
   identity-seed:
     build:
@@ -123,6 +135,8 @@ services:
     depends_on:
       identity-migrate:
         condition: service_completed_successfully
+    networks:
+      - backend
 
   # Application services: no published ports, reachable only through the gateway.
   identity:
@@ -142,6 +156,8 @@ services:
         condition: service_completed_successfully
       redis-identity:
         condition: service_healthy
+    networks:
+      - backend
 
   gateway:
     build:
@@ -162,9 +178,22 @@ services:
         condition: service_healthy
       redis-gateway:
         condition: service_healthy
+    networks:
+      - edge
+      - backend
 
 volumes:
   postgres-data:
   mongo-data:
   redis-identity-data:
   rabbitmq-data:
+
+networks:
+  # Edge proxy and gateway. A fixed subnet, so the gateway can trust the proxy's address.
+  edge:
+    ipam:
+      config:
+        - subnet: 10.250.0.0/24
+  # Gateway, services, jobs, databases and broker. Not internal: the development override
+  # publishes infrastructure ports, which an internal network cannot.
+  backend:
