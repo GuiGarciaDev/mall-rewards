@@ -1,4 +1,4 @@
-import { ConcurrentUpdateError, UserAlreadyExistsError } from '../../application/errors';
+import { UserAlreadyExistsError } from '../../application/errors';
 import type { UserRepository } from '../../application/ports';
 import { Cpf } from '../../domain/cpf';
 import { Email } from '../../domain/email';
@@ -21,10 +21,7 @@ export class PrismaUserRepository implements UserRepository {
           cpf: props.cpf?.value ?? null,
           passwordHash: props.passwordHash,
           role: props.role,
-          failedLoginAttempts: props.failedLoginAttempts,
-          lockedUntil: props.lockedUntil,
           createdAt: props.createdAt,
-          version: 0,
         },
       });
     } catch (error) {
@@ -47,21 +44,6 @@ export class PrismaUserRepository implements UserRepository {
     const row = await this.prisma.user.findUnique({ where: { email: email.value } });
     return row === null ? null : toDomain(row);
   }
-
-  async update(user: User): Promise<void> {
-    const props = user.toProps();
-    const { count } = await this.prisma.user.updateMany({
-      where: { id: props.id, version: props.version },
-      data: {
-        failedLoginAttempts: props.failedLoginAttempts,
-        lockedUntil: props.lockedUntil,
-        version: { increment: 1 },
-      },
-    });
-    if (count === 0) {
-      throw new ConcurrentUpdateError(props.id);
-    }
-  }
 }
 
 function toDomain(row: UserRow): User {
@@ -72,9 +54,6 @@ function toDomain(row: UserRow): User {
     cpf: row.cpf === null ? null : Cpf.create(row.cpf),
     passwordHash: row.passwordHash,
     role: row.role,
-    failedLoginAttempts: row.failedLoginAttempts,
-    lockedUntil: row.lockedUntil,
     createdAt: row.createdAt,
-    version: row.version,
   });
 }

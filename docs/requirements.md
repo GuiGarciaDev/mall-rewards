@@ -98,7 +98,7 @@ Every test that covers a requirement carries the ID in its name: `it('FR-PU06: r
 - **FR-ID08** Admin creates a merchant linked to a `storeId`. **[P2]**
 - **FR-ID09** `GET /me`.
 - **FR-ID10** `/.well-known/jwks.json`.
-- **FR-ID11** 15-minute lockout after 5 failed logins.
+- **FR-ID11** Progressive delay per login email, never a lockout: the first 3 consecutive failures are free; from the 3rd on, the next attempt waits 1 s, then 2 s, 4 s … up to 60 s. An attempt during the wait answers 429 with `Retry-After` without checking the password, an email without an account is delayed the same way, a success clears the count, and the count is forgotten 15 minutes after the last attempt.
 - **FR-ID12** Publishes `UserRegistered`.
 - **FR-ID13** Sign in with Google (OAuth2 Authorization Code + PKCE). **[P2]**
 - **FR-ID14** The user lists their active sessions (creation, last use, user agent) and revokes any of them.

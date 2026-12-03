@@ -1,7 +1,8 @@
 import type { RefreshSessionStore } from '../../src/application/ports';
 import { RefreshSession, type SessionLifetime } from '../../src/domain/refresh-session';
 
-const NOW = new Date('2026-12-01T12:00:00.000Z');
+// The Redis implementation expires keys at these times, so they must be in the future.
+const NOW = new Date();
 const DAY = 24 * 60 * 60 * 1000;
 export const LIFETIME: SessionLifetime = { refreshTokenTtlMs: 7 * DAY, maxLifetimeMs: 30 * DAY };
 

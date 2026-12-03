@@ -3,8 +3,6 @@ import type { Email } from './email';
 import { CpfRequiredError, InvalidNameError } from './errors';
 import { Role } from './role';
 
-export const MAX_FAILED_LOGINS = 5;
-export const LOCKOUT_DURATION_MS = 15 * 60 * 1000;
 const NAME_MAX_LENGTH = 120;
 
 export interface UserProps {
@@ -14,10 +12,7 @@ export interface UserProps {
   cpf: Cpf | null;
   passwordHash: string;
   role: Role;
-  failedLoginAttempts: number;
-  lockedUntil: Date | null;
   createdAt: Date;
-  version: number;
 }
 
 interface NewUser {
@@ -54,10 +49,7 @@ export class User {
       cpf,
       passwordHash: input.passwordHash,
       role,
-      failedLoginAttempts: 0,
-      lockedUntil: null,
       createdAt: input.now,
-      version: 0,
     });
   }
 
@@ -85,48 +77,8 @@ export class User {
     return this.props.role;
   }
 
-  get failedLoginAttempts(): number {
-    return this.props.failedLoginAttempts;
-  }
-
-  get lockedUntil(): Date | null {
-    return this.props.lockedUntil;
-  }
-
   get createdAt(): Date {
     return this.props.createdAt;
-  }
-
-  get version(): number {
-    return this.props.version;
-  }
-
-  isLockedAt(now: Date): boolean {
-    return this.props.lockedUntil !== null && now.getTime() < this.props.lockedUntil.getTime();
-  }
-
-  recordFailedLogin(now: Date): void {
-    if (this.isLockedAt(now)) {
-      return;
-    }
-    if (this.props.lockedUntil !== null) {
-      this.props.lockedUntil = null;
-      this.props.failedLoginAttempts = 0;
-    }
-
-    this.props.failedLoginAttempts += 1;
-    if (this.props.failedLoginAttempts >= MAX_FAILED_LOGINS) {
-      this.props.lockedUntil = new Date(now.getTime() + LOCKOUT_DURATION_MS);
-    }
-  }
-
-  recordSuccessfulLogin(): void {
-    this.props.failedLoginAttempts = 0;
-    this.props.lockedUntil = null;
-  }
-
-  hasLoginHistoryToClear(): boolean {
-    return this.props.failedLoginAttempts > 0 || this.props.lockedUntil !== null;
   }
 
   toProps(): UserProps {

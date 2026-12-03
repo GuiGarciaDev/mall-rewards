@@ -5,17 +5,17 @@ export class UserAlreadyExistsError extends Error {
   }
 }
 
-export class ConcurrentUpdateError extends Error {
-  constructor(userId: string) {
-    super(`User ${userId} was changed by another operation.`);
-    this.name = 'ConcurrentUpdateError';
-  }
-}
-
 export class InvalidCredentialsError extends Error {
   constructor() {
     super('Invalid email or password.');
     this.name = 'InvalidCredentialsError';
+  }
+}
+
+export class LoginThrottledError extends Error {
+  constructor(readonly retryAfterMs: number) {
+    super('Too many failed sign-in attempts. Wait before trying again.');
+    this.name = 'LoginThrottledError';
   }
 }
 

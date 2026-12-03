@@ -3,6 +3,7 @@ import {
   FakeAccessTokenIssuer,
   FakePasswordHasher,
   FakeTokenHasher,
+  InMemoryLoginAttemptStore,
   InMemoryRefreshSessionStore,
   InMemoryUserRepository,
   SequentialSecretGenerator,
@@ -10,11 +11,12 @@ import {
 import { Email } from '../domain/email';
 import { InvalidCpfError, InvalidEmailError, WeakPasswordError } from '../domain/errors';
 import { Role } from '../domain/role';
-import { LOCKOUT_DURATION_MS, User } from '../domain/user';
+import { delayAfter, MAX_DELAY_MS } from '../domain/login-throttle';
+import { User } from '../domain/user';
 import {
-  ConcurrentUpdateError,
   InvalidCredentialsError,
   InvalidRefreshTokenError,
+  LoginThrottledError,
   RefreshTokenReusedError,
   SessionNotFoundError,
   UserAlreadyExistsError,
@@ -51,6 +53,7 @@ function setup() {
   const ids = new SequentialIdGenerator();
   const users = new InMemoryUserRepository();
   const sessions = new InMemoryRefreshSessionStore();
+  const attempts = new InMemoryLoginAttemptStore();
   const hasher = new FakePasswordHasher();
   const tokenHasher = new FakeTokenHasher();
   const policy = { refreshTokenTtlMs: SEVEN_DAYS, maxLifetimeMs: THIRTY_DAYS };
@@ -68,10 +71,11 @@ function setup() {
     clock,
     users,
     sessions,
+    attempts,
     hasher,
     tokenHasher,
     register: new RegisterCustomer(users, hasher, ids, clock),
-    login: new Login(users, hasher, sessionTokens, clock),
+    login: new Login(users, hasher, attempts, tokenHasher, sessionTokens, clock),
     refresh: new RefreshUserSession(users, sessions, sessionTokens, tokenHasher, clock, policy),
     logout: new Logout(sessions),
     logoutAll: new LogoutAll(sessions),
@@ -90,11 +94,19 @@ async function registeredAndLoggedIn(harness: Harness): Promise<{ id: string; pa
   return { id, pair };
 }
 
-async function failLogins(harness: Harness, times: number): Promise<void> {
+async function failLogins(harness: Harness, times: number, email = registration.email) {
   for (let attempt = 0; attempt < times; attempt += 1) {
-    await expect(
-      harness.login.execute({ email: registration.email, password: 'wrong-pass-1' }),
-    ).rejects.toThrow(InvalidCredentialsError);
+    await expect(harness.login.execute({ email, password: 'wrong-pass-1' })).rejects.toThrow(
+      InvalidCredentialsError,
+    );
+  }
+}
+
+/** Fails `times` logins, each one as soon as the delay of the previous one is over. */
+async function failLoginsWaiting(harness: Harness, times: number): Promise<void> {
+  for (let failures = 1; failures <= times; failures += 1) {
+    await failLogins(harness, 1);
+    harness.clock.advanceBy(delayAfter(failures));
   }
 }
 
@@ -114,7 +126,6 @@ describe('RegisterCustomer', () => {
       email: Email.create('ana@example.com'),
       role: Role.CUSTOMER,
       createdAt: NOW,
-      failedLoginAttempts: 0,
     });
     expect(stored?.cpf?.value).toBe('52998224725');
   });
@@ -253,126 +264,129 @@ describe('Login', () => {
     expect(harness.hasher.verifications).toBe(2);
   });
 
-  it('FR-ID11: the 5th consecutive failure locks the account, even for the right password', async () => {
+  it('FR-ID11: three wrong passwords in a row cost nothing; a 4th attempt within 1 s is refused unchecked', async () => {
     const harness = setup();
     await harness.register.execute(registration);
+    await failLogins(harness, 3);
+    const verifications = harness.hasher.verifications;
+    harness.clock.advanceBy(999);
 
-    await failLogins(harness, 4);
+    const refused = await harness.login
+      .execute({ email: registration.email, password: PASSWORD })
+      .catch((error: unknown) => error);
+
+    expect(refused).toBeInstanceOf(LoginThrottledError);
+    expect((refused as LoginThrottledError).retryAfterMs).toBe(1);
+    expect(harness.hasher.verifications).toBe(verifications);
+  });
+
+  it('FR-ID11: never blocks the account: after many failures the right password works once the wait is over', async () => {
+    const harness = setup();
+    await harness.register.execute(registration);
+    await failLoginsWaiting(harness, 12);
+
+    harness.clock.advanceBy(MAX_DELAY_MS);
+
     await expect(
       harness.login.execute({ email: registration.email, password: PASSWORD }),
     ).resolves.toHaveProperty('accessToken');
-
-    await failLogins(harness, 5);
-    await expect(
-      harness.login.execute({ email: registration.email, password: PASSWORD }),
-    ).rejects.toThrow(InvalidCredentialsError);
-    const user = await harness.users.findByEmail(Email.create(registration.email));
-    expect(user?.lockedUntil).toEqual(new Date(NOW.getTime() + LOCKOUT_DURATION_MS));
   });
 
-  it('FR-ID11: does not verify the password while the account is locked', async () => {
+  it('FR-ID11: a success clears the failures, so the next three mistakes are free again', async () => {
     const harness = setup();
     await harness.register.execute(registration);
-    await failLogins(harness, 5);
-    const verificationsWhenLocked = harness.hasher.verifications;
+    await failLoginsWaiting(harness, 5);
+    harness.clock.advanceBy(MAX_DELAY_MS);
+    await harness.login.execute({ email: registration.email, password: PASSWORD });
+
+    await failLogins(harness, 3);
 
     await expect(
       harness.login.execute({ email: registration.email, password: PASSWORD }),
-    ).rejects.toThrow(InvalidCredentialsError);
-
-    expect(harness.hasher.verifications).toBe(verificationsWhenLocked);
+    ).rejects.toThrow(LoginThrottledError);
   });
 
-  it('FR-ID11: releases the account 15 minutes later and clears the history', async () => {
+  it('FR-ID11: attempts refused during the wait are not counted and do not extend it', async () => {
     const harness = setup();
     await harness.register.execute(registration);
-    await failLogins(harness, 5);
+    await failLogins(harness, 3);
+    for (let refused = 0; refused < 5; refused += 1) {
+      await expect(
+        harness.login.execute({ email: registration.email, password: 'wrong-pass-1' }),
+      ).rejects.toThrow(LoginThrottledError);
+    }
 
-    harness.clock.advanceBy(LOCKOUT_DURATION_MS - 1);
-    await expect(
-      harness.login.execute({ email: registration.email, password: PASSWORD }),
-    ).rejects.toThrow(InvalidCredentialsError);
+    harness.clock.advanceBy(1_000);
 
-    harness.clock.advanceBy(1);
     await expect(
       harness.login.execute({ email: registration.email, password: PASSWORD }),
     ).resolves.toHaveProperty('accessToken');
-    await expect(
-      harness.users.findByEmail(Email.create(registration.email)),
-    ).resolves.toMatchObject({ failedLoginAttempts: 0, lockedUntil: null });
   });
 
-  it('a successful login with no failures does not write to the repository', async () => {
-    const harness = setup();
-    const { id } = await registeredAndLoggedIn(harness);
-
-    await expect(harness.users.findById(id)).resolves.toMatchObject({ version: 0 });
-  });
-
-  it('FR-ID11: retries the failure count when another login changed the user meanwhile', async () => {
+  it('NFR-ID04 FR-ID11: an unknown or malformed email is delayed exactly like an existing account', async () => {
     const harness = setup();
     await harness.register.execute(registration);
-    const stale = (await harness.users.findByEmail(Email.create(registration.email))) as User;
-    jest.spyOn(harness.users, 'findByEmail').mockImplementationOnce(async () => {
-      await failLogins(harness, 1);
-      return stale;
-    });
+    const waits = [];
+    for (const email of [registration.email, 'nobody@example.com', 'not-an-email']) {
+      await failLogins(harness, 3, email);
+      waits.push(
+        await harness.login
+          .execute({ email, password: PASSWORD })
+          .catch((error: unknown) => (error as LoginThrottledError).retryAfterMs),
+      );
+    }
 
-    await expect(
-      harness.login.execute({ email: registration.email, password: 'wrong-pass-1' }),
-    ).rejects.toThrow(InvalidCredentialsError);
-
-    await expect(harness.users.findById(stale.id)).resolves.toMatchObject({
-      failedLoginAttempts: 2,
-      version: 2,
-    });
+    expect(waits).toEqual([1_000, 1_000, 1_000]);
   });
 
-  it('FR-ID11: denies a correct password if concurrent failures locked the account', async () => {
+  it('FR-ID11: counts an email however it is written, and each email on its own', async () => {
     const harness = setup();
     await harness.register.execute(registration);
-    await failLogins(harness, 1);
-    const stale = (await harness.users.findByEmail(Email.create(registration.email))) as User;
-    await failLogins(harness, 4);
-    jest.spyOn(harness.users, 'findByEmail').mockResolvedValueOnce(stale);
+    await harness.register.execute({
+      ...registration,
+      email: 'bia@example.com',
+      cpf: '111.444.777-35',
+    });
+    await failLogins(harness, 3, ' ANA@Example.com ');
 
     await expect(
       harness.login.execute({ email: registration.email, password: PASSWORD }),
-    ).rejects.toThrow(InvalidCredentialsError);
+    ).rejects.toThrow(LoginThrottledError);
+    await expect(
+      harness.login.execute({ email: 'bia@example.com', password: PASSWORD }),
+    ).resolves.toHaveProperty('accessToken');
   });
 
-  it('gives up when the user disappears during the retry', async () => {
+  it('FR-ID11: an attempt that loses the race to count reads the state again and honours the wait it finds', async () => {
     const harness = setup();
     await harness.register.execute(registration);
-    jest.spyOn(harness.users, 'update').mockRejectedValueOnce(new ConcurrentUpdateError('x'));
-    jest.spyOn(harness.users, 'findById').mockResolvedValueOnce(null);
+    await failLogins(harness, 3);
+    jest.spyOn(harness.attempts, 'find').mockResolvedValueOnce(null);
 
     await expect(
-      harness.login.execute({ email: registration.email, password: 'wrong-pass-1' }),
-    ).rejects.toThrow(InvalidCredentialsError);
+      harness.login.execute({ email: registration.email, password: PASSWORD }),
+    ).rejects.toThrow(LoginThrottledError);
   });
 
-  it('stops retrying after 10 concurrent update conflicts', async () => {
+  it('FR-ID11: after losing the race 10 times, asks the caller to wait 1 s instead of checking the password', async () => {
     const harness = setup();
     await harness.register.execute(registration);
-    const update = jest
-      .spyOn(harness.users, 'update')
-      .mockRejectedValue(new ConcurrentUpdateError('x'));
+    const replace = jest.spyOn(harness.attempts, 'replace').mockResolvedValue(false);
 
-    await expect(
-      harness.login.execute({ email: registration.email, password: 'wrong-pass-1' }),
-    ).rejects.toThrow(ConcurrentUpdateError);
-    expect(update.mock.calls).toHaveLength(10);
+    const refused = await harness.login
+      .execute({ email: registration.email, password: PASSWORD })
+      .catch((error: unknown) => error);
+
+    expect(refused).toBeInstanceOf(LoginThrottledError);
+    expect((refused as LoginThrottledError).retryAfterMs).toBe(1_000);
+    expect(replace.mock.calls).toHaveLength(10);
+    expect(harness.hasher.verifications).toBe(0);
   });
 
-  it('propagates unexpected repository errors', async () => {
-    const harness = setup();
-    await harness.register.execute(registration);
-    jest.spyOn(harness.users, 'update').mockRejectedValueOnce(new Error('database down'));
-
-    await expect(
-      harness.login.execute({ email: registration.email, password: 'wrong-pass-1' }),
-    ).rejects.toThrow('database down');
+  it('describes the wait in the error message', () => {
+    expect(new LoginThrottledError(1_000).message).toBe(
+      'Too many failed sign-in attempts. Wait before trying again.',
+    );
   });
 });
 

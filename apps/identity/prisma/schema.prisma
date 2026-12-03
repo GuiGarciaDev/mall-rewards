@@ -23,10 +23,7 @@ model User {
   cpf                 String?   @unique @db.Char(11)
   passwordHash        String    @map("password_hash")
   role                Role
-  failedLoginAttempts Int       @default(0) @map("failed_login_attempts")
-  lockedUntil         DateTime? @map("locked_until") @db.Timestamptz(3)
   createdAt           DateTime  @map("created_at") @db.Timestamptz(3)
-  version             Int       @default(0)
 
   @@map("users")
 }

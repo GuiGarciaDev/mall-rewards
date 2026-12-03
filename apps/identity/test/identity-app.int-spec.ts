@@ -595,43 +595,67 @@ describe('identity service', () => {
     });
   });
 
-  describe('lockout', () => {
-    it('FR-ID11: the 5th failed login locks the account for 15 minutes', async () => {
+  describe('progressive login delay', () => {
+    it('FR-ID11: three wrong passwords cost nothing; the 4th attempt within 1 s gets 429 with Retry-After, and the right password works after it', async () => {
       await register();
-      for (let attempt = 0; attempt < 5; attempt += 1) {
-        expect((await login(customer.email, 'wrong-pass-1')).status).toBe(401);
+      const failures = [];
+      for (let attempt = 0; attempt < 3; attempt += 1) {
+        failures.push((await login(customer.email, 'wrong-pass-1')).status);
       }
 
-      const whileLocked = await login();
-      clock.advanceBy(15 * 60 * 1000 - 1);
-      const justBefore = await login();
-      clock.advanceBy(1);
-      const released = await login();
+      const refused = await login();
+      clock.advanceBy(1_000);
+      const allowed = await login();
 
-      expect(whileLocked.status).toBe(401);
-      expect(whileLocked.body.detail).toBe('Invalid email or password.');
-      expect(justBefore.status).toBe(401);
-      expect(released.status).toBe(200);
-      await expect(
-        queryRows(database.url, 'SELECT failed_login_attempts, locked_until FROM users'),
-      ).resolves.toEqual([{ failed_login_attempts: 0, locked_until: null }]);
+      expect(failures).toEqual([401, 401, 401]);
+      expect(refused.status).toBe(429);
+      expect(refused.headers['retry-after']).toBe('1');
+      expect(refused.headers['content-type']).toMatch(/^application\/problem\+json/);
+      expect(refused.body).toMatchObject({
+        status: 429,
+        detail: 'Too many failed sign-in attempts. Try again in 1 s.',
+      });
+      expect(allowed.status).toBe(200);
     });
 
-    it('FR-ID11: 10 simultaneous wrong passwords cannot bypass the lockout', async () => {
+    it('FR-ID11: of 10 simultaneous wrong passwords, exactly 3 are checked and 7 are told to wait', async () => {
       await register();
 
       const responses = await Promise.all(
         Array.from({ length: 10 }, () => login(customer.email, 'wrong-pass-1')),
       );
 
-      expect(responses.every(({ status }) => status === 401)).toBe(true);
-      const [row] = await queryRows<{ failed_login_attempts: number; locked_until: Date | null }>(
-        database.url,
-        'SELECT failed_login_attempts, locked_until FROM users',
-      );
-      expect(row?.failed_login_attempts).toBe(5);
-      expect(row?.locked_until).toEqual(new Date(clock.now().getTime() + 15 * 60 * 1000));
-      expect((await login()).status).toBe(401);
+      const statuses = responses.map(({ status }) => status).sort();
+      expect(statuses).toEqual([401, 401, 401, 429, 429, 429, 429, 429, 429, 429]);
+    });
+
+    it('NFR-ID04 FR-ID11: an email without an account is delayed with the same answer as one with an account', async () => {
+      await register();
+      for (const email of [customer.email, 'nobody@example.com']) {
+        for (let attempt = 0; attempt < 3; attempt += 1) {
+          await login(email, 'wrong-pass-1');
+        }
+      }
+
+      const [known, unknown] = await Promise.all([login(), login('nobody@example.com')]);
+
+      expect(unknown.status).toBe(known.status);
+      expect(unknown.headers['retry-after']).toBe(known.headers['retry-after']);
+      expect({ ...unknown.body, instance: null, correlationId: null }).toEqual({
+        ...known.body,
+        instance: null,
+        correlationId: null,
+      });
+    });
+
+    it('FR-ID11: Redis keeps the delay under a hash of the email, never the email itself', async () => {
+      await register();
+      await login(customer.email, 'wrong-pass-1');
+
+      const dump = await dumpRedis(cache.redis);
+
+      expect(dump).toMatch(/identity:login-attempts:[A-Za-z0-9_-]{43}/);
+      expect(dump).not.toContain(customer.email);
     });
   });
 

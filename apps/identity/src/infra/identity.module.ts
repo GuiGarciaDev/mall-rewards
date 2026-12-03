@@ -30,6 +30,7 @@ import { JoseAccessTokenIssuer } from './jwt/jose-access-token-issuer';
 import type { SigningKeySet } from './jwt/key-set';
 import type { PrismaClient } from './prisma/generated/client';
 import { PrismaUserRepository } from './prisma/prisma-user.repository';
+import { RedisLoginAttemptStore } from './redis/redis-login-attempt.store';
 import { RedisRefreshSessionStore } from './redis/redis-refresh-session.store';
 
 export interface IdentityInfrastructure {
@@ -128,7 +129,17 @@ export class IdentityModule {
           provide: RegisterCustomer,
           useValue: new RegisterCustomer(users, passwordHasher, ids, clock),
         },
-        { provide: Login, useValue: new Login(users, passwordHasher, sessionTokens, clock) },
+        {
+          provide: Login,
+          useValue: new Login(
+            users,
+            passwordHasher,
+            new RedisLoginAttemptStore(redis),
+            tokenHasher,
+            sessionTokens,
+            clock,
+          ),
+        },
         {
           provide: RefreshUserSession,
           useValue: new RefreshUserSession(

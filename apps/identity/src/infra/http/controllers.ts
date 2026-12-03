@@ -19,6 +19,7 @@ import {
   ApiOkResponse,
   ApiOperation,
   ApiTags,
+  ApiTooManyRequestsResponse,
   ApiUnauthorizedResponse,
   ApiUnprocessableEntityResponse,
 } from '@nestjs/swagger';
@@ -84,7 +85,10 @@ export class AuthController {
   @HttpCode(200)
   @ApiOperation({ summary: 'Exchanges credentials for a token pair (FR-ID03, FR-ID11)' })
   @ApiOkResponse({ type: TokenResponse })
-  @ApiUnauthorizedResponse({ description: 'Invalid credentials or locked account.' })
+  @ApiUnauthorizedResponse({ description: 'Invalid credentials.' })
+  @ApiTooManyRequestsResponse({
+    description: 'Too many failed attempts for this email: wait the Retry-After seconds.',
+  })
   async signIn(
     @Body() body: LoginRequest,
     @Headers('user-agent') userAgent: string | undefined,

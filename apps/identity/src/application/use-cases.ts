@@ -5,20 +5,28 @@ import { InvalidEmailError } from '../domain/errors';
 import { PasswordPolicy } from '../domain/password-policy';
 import type { Role } from '../domain/role';
 import { User } from '../domain/user';
+import { FIRST_DELAY_MS, LoginThrottle } from '../domain/login-throttle';
 import {
-  ConcurrentUpdateError,
   InvalidCredentialsError,
   InvalidRefreshTokenError,
+  LoginThrottledError,
   RefreshTokenReusedError,
   SessionNotFoundError,
   UserAlreadyExistsError,
   UserNotFoundError,
 } from './errors';
-import type { PasswordHasher, RefreshSessionStore, TokenHasher, UserRepository } from './ports';
+import type {
+  LoginAttemptStore,
+  PasswordHasher,
+  RefreshSessionStore,
+  TokenHasher,
+  UserRepository,
+} from './ports';
 import { RefreshToken } from './refresh-token';
 import type { SessionPolicy, SessionTokens, TokenPair } from './session-tokens';
 
-const MAX_UPDATE_ATTEMPTS = 10;
+// Each lost race means another attempt was counted first; past this many, the caller waits.
+const MAX_CLAIM_ATTEMPTS = 10;
 
 export interface RegisterCustomerInput {
   name: string;
@@ -65,38 +73,46 @@ export class Login {
   constructor(
     private readonly users: UserRepository,
     private readonly hasher: PasswordHasher,
+    private readonly attempts: LoginAttemptStore,
+    private readonly tokenHasher: TokenHasher,
     private readonly sessionTokens: SessionTokens,
     private readonly clock: Clock,
   ) {}
 
   async execute(input: LoginInput): Promise<TokenPair> {
     const email = parseEmail(input.email);
+    // Keyed by what was typed, whether or not an account has it, so the delay reveals nothing.
+    const throttleKey = this.tokenHasher.hash(
+      `login:${email?.value ?? input.email.trim().toLowerCase()}`,
+    );
+    await this.claimAttempt(throttleKey);
+
     const user = email === null ? null : await this.users.findByEmail(email);
     if (user === null) {
       // Same hashing cost as a wrong password, so response times do not reveal which emails exist.
       await this.hasher.verify(await this.timingEqualizer(), input.password);
       throw new InvalidCredentialsError();
     }
-    if (user.isLockedAt(this.clock.now())) {
-      throw new InvalidCredentialsError();
-    }
-
     if (!(await this.hasher.verify(user.passwordHash, input.password))) {
-      await updateWithRetry(this.users, user, (current) => {
-        current.recordFailedLogin(this.clock.now());
-      });
       throw new InvalidCredentialsError();
     }
 
-    const loggedIn = user.hasLoginHistoryToClear()
-      ? await updateWithRetry(this.users, user, (current) => {
-          if (current.isLockedAt(this.clock.now())) {
-            throw new InvalidCredentialsError();
-          }
-          current.recordSuccessfulLogin();
-        })
-      : user;
-    return this.sessionTokens.start(loggedIn, { userAgent: input.userAgent ?? null });
+    await this.attempts.clear(throttleKey);
+    return this.sessionTokens.start(user, { userAgent: input.userAgent ?? null });
+  }
+
+  private async claimAttempt(key: string): Promise<void> {
+    for (let attempt = 0; attempt < MAX_CLAIM_ATTEMPTS; attempt += 1) {
+      const stored = await this.attempts.find(key);
+      const decision = LoginThrottle.attempt(stored, this.clock.now());
+      if (!decision.allowed) {
+        throw new LoginThrottledError(decision.retryAfterMs);
+      }
+      if (await this.attempts.replace(key, stored, decision.claimed)) {
+        return;
+      }
+    }
+    throw new LoginThrottledError(FIRST_DELAY_MS);
   }
 
   private timingEqualizer(): Promise<string> {
@@ -311,28 +327,5 @@ function parseEmail(raw: string): Email | null {
       return null;
     }
     throw error;
-  }
-}
-
-async function updateWithRetry(
-  users: UserRepository,
-  loaded: User,
-  change: (user: User) => void,
-): Promise<User> {
-  let user: User | null = loaded;
-  for (let attempt = 1; ; attempt += 1) {
-    if (user === null) {
-      throw new InvalidCredentialsError();
-    }
-    change(user);
-    try {
-      await users.update(user);
-      return user;
-    } catch (error) {
-      if (!(error instanceof ConcurrentUpdateError) || attempt >= MAX_UPDATE_ATTEMPTS) {
-        throw error;
-      }
-    }
-    user = await users.findById(loaded.id);
   }
 }

@@ -1,8 +1,9 @@
-import { ConcurrentUpdateError, UserAlreadyExistsError } from '../src/application/errors';
+import { UserAlreadyExistsError } from '../src/application/errors';
 import type {
   AccessTokenIssuer,
   AccessTokenSubject,
   IssuedAccessToken,
+  LoginAttemptStore,
   PasswordHasher,
   RefreshSessionStore,
   SecretGenerator,
@@ -10,6 +11,7 @@ import type {
   UserRepository,
 } from '../src/application/ports';
 import type { Email } from '../src/domain/email';
+import { LoginThrottle, type LoginThrottleProps } from '../src/domain/login-throttle';
 import { RefreshSession, type RefreshSessionProps } from '../src/domain/refresh-session';
 import { User, type UserProps } from '../src/domain/user';
 
@@ -24,7 +26,7 @@ export class InMemoryUserRepository implements UserRepository {
         return Promise.reject(new UserAlreadyExistsError());
       }
     }
-    this.rows.set(props.id, { ...props, version: 0 });
+    this.rows.set(props.id, props);
     return Promise.resolve();
   }
 
@@ -37,19 +39,31 @@ export class InMemoryUserRepository implements UserRepository {
     const row = [...this.rows.values()].find((candidate) => candidate.email.equals(email));
     return Promise.resolve(row === undefined ? null : User.restore(row));
   }
+}
 
-  update(user: User): Promise<void> {
-    const props = user.toProps();
-    const stored = this.rows.get(props.id);
-    if (stored?.version !== props.version) {
-      return Promise.reject(new ConcurrentUpdateError(props.id));
+export class InMemoryLoginAttemptStore implements LoginAttemptStore {
+  private readonly states = new Map<string, LoginThrottleProps>();
+
+  find(key: string): Promise<LoginThrottle | null> {
+    const props = this.states.get(key);
+    return Promise.resolve(props === undefined ? null : LoginThrottle.restore(props));
+  }
+
+  replace(key: string, expected: LoginThrottle | null, next: LoginThrottle): Promise<boolean> {
+    const stored = this.states.get(key);
+    const unchanged =
+      expected === null
+        ? stored === undefined
+        : stored?.failures === expected.failures &&
+          stored.nextAttemptAt.getTime() === expected.nextAttemptAt.getTime();
+    if (unchanged) {
+      this.states.set(key, next.toProps());
     }
-    this.rows.set(props.id, {
-      ...stored,
-      failedLoginAttempts: props.failedLoginAttempts,
-      lockedUntil: props.lockedUntil,
-      version: stored.version + 1,
-    });
+    return Promise.resolve(unchanged);
+  }
+
+  clear(key: string): Promise<void> {
+    this.states.delete(key);
     return Promise.resolve();
   }
 }
