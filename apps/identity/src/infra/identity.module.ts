@@ -6,6 +6,7 @@ import {
   type OnApplicationShutdown,
 } from '@nestjs/common';
 import { AuthModule, localJwks } from '@mall/auth';
+import type { JSONWebKeySet, JWTVerifyGetKey } from 'jose';
 import { HealthModule } from '@mall/http';
 import type { Clock, IdGenerator } from '@mall/kernel';
 import type { Logger } from '@mall/logger';
@@ -14,19 +15,22 @@ import type { PasswordHasher } from '../application/ports';
 import { SessionTokens } from '../application/session-tokens';
 import {
   GetMe,
+  ListSessions,
   Login,
   Logout,
   LogoutAll,
   RefreshUserSession,
   RegisterCustomer,
+  RevokeSession,
 } from '../application/use-cases';
 import type { IdentityConfig } from './config';
 import { RandomSecretGenerator, Sha256TokenHasher } from './crypto/crypto-adapters';
 import { AuthController, CLOCK, JWKS, JwksController, LOGGER } from './http/controllers';
 import { JoseAccessTokenIssuer } from './jwt/jose-access-token-issuer';
-import { jwksOf, type SigningKey } from './jwt/signing-key';
+import type { SigningKeySet } from './jwt/key-set';
 import type { PrismaClient } from './prisma/generated/client';
 import { PrismaUserRepository } from './prisma/prisma-user.repository';
+import { RedisLoginAttemptStore } from './redis/redis-login-attempt.store';
 import { RedisRefreshSessionStore } from './redis/redis-refresh-session.store';
 
 export interface IdentityInfrastructure {
@@ -36,7 +40,7 @@ export interface IdentityInfrastructure {
   ids: IdGenerator;
   prisma: PrismaClient;
   redis: Redis;
-  signingKey: SigningKey;
+  signingKeys: SigningKeySet;
   passwordHasher: PasswordHasher;
 }
 
@@ -55,17 +59,17 @@ class ConnectionCloser implements OnApplicationShutdown {
 @Module({})
 export class IdentityModule {
   static register(infrastructure: IdentityInfrastructure): DynamicModule {
-    const { config, clock, ids, prisma, redis, signingKey, passwordHasher, logger } =
+    const { config, clock, ids, prisma, redis, signingKeys, passwordHasher, logger } =
       infrastructure;
 
     const users = new PrismaUserRepository(prisma);
     const sessions = new RedisRefreshSessionStore(redis);
     const tokenHasher = new Sha256TokenHasher();
-    const policy = { refreshTokenTtlMs: config.refreshTokenTtlSeconds * 1000 };
+    const policy = config.session;
     const sessionTokens = new SessionTokens(
       sessions,
       new JoseAccessTokenIssuer(
-        signingKey,
+        signingKeys.active,
         {
           issuer: config.jwt.issuer,
           audience: config.jwt.audience,
@@ -79,14 +83,16 @@ export class IdentityModule {
       clock,
       policy,
     );
-    const jwks = jwksOf(signingKey);
+    // Read per request, so a retired key stops verifying once its time is up, without a restart.
+    const jwks = (): JSONWebKeySet => signingKeys.jwksAt(clock.now());
+    const ownKeys: JWTVerifyGetKey = (header, token) => localJwks(jwks())(header, token);
 
     return {
       module: IdentityModule,
       imports: [
         AuthModule.register({
           useFactory: () => ({
-            keys: localJwks(jwks),
+            keys: ownKeys,
             issuer: config.jwt.issuer,
             audience: config.jwt.audience,
             clock,
@@ -123,7 +129,17 @@ export class IdentityModule {
           provide: RegisterCustomer,
           useValue: new RegisterCustomer(users, passwordHasher, ids, clock),
         },
-        { provide: Login, useValue: new Login(users, passwordHasher, sessionTokens, clock) },
+        {
+          provide: Login,
+          useValue: new Login(
+            users,
+            passwordHasher,
+            new RedisLoginAttemptStore(redis),
+            tokenHasher,
+            sessionTokens,
+            clock,
+          ),
+        },
         {
           provide: RefreshUserSession,
           useValue: new RefreshUserSession(
@@ -138,6 +154,8 @@ export class IdentityModule {
         { provide: Logout, useValue: new Logout(sessions) },
         { provide: LogoutAll, useValue: new LogoutAll(sessions) },
         { provide: GetMe, useValue: new GetMe(users) },
+        { provide: ListSessions, useValue: new ListSessions(sessions, clock) },
+        { provide: RevokeSession, useValue: new RevokeSession(sessions) },
       ],
     };
   }

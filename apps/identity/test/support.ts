@@ -9,6 +9,7 @@ import path from 'node:path';
 import { Client } from 'pg';
 import { type IdentityConfig, loadIdentityConfig } from '../src/infra/config';
 import { createIdentityApp, type InfrastructureOverrides } from '../src/infra/create-app';
+import { retentionMs, SigningKeySet } from '../src/infra/jwt/key-set';
 import { type SigningKey, signingKeyFromPem } from '../src/infra/jwt/signing-key';
 import { createPrismaClient } from '../src/infra/prisma/create-prisma-client';
 import type { PrismaClient } from '../src/infra/prisma/generated/client';
@@ -79,15 +80,19 @@ export async function queryRows<T extends object>(
 
 let cachedKey: Promise<SigningKey> | undefined;
 
-/** A real RSA key, generated once per test file: key generation is slow. */
-export function testSigningKey(): Promise<SigningKey> {
-  cachedKey ??= signingKeyFromPem(
+export function newSigningKey(): Promise<SigningKey> {
+  return signingKeyFromPem(
     generateKeyPairSync('rsa', {
       modulusLength: 2048,
       privateKeyEncoding: { type: 'pkcs8', format: 'pem' },
       publicKeyEncoding: { type: 'spki', format: 'pem' },
     }).privateKey,
   );
+}
+
+/** A real RSA key, generated once per test file: key generation is slow. */
+export function testSigningKey(): Promise<SigningKey> {
+  cachedKey ??= newSigningKey();
   return cachedKey;
 }
 
@@ -107,7 +112,7 @@ export async function startApp(
   overrides: InfrastructureOverrides,
 ): Promise<INestApplication> {
   const app = await createIdentityApp(config, {
-    signingKey: await testSigningKey(),
+    signingKeys: new SigningKeySet(await testSigningKey(), null, [], retentionMs(900)),
     ...overrides,
   });
   await app.init();

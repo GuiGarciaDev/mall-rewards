@@ -3,7 +3,7 @@ import { generateKeyPairSync } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { parseEnv } from 'node:util';
-import { missingVariables } from './env-sync';
+import { missingVariables, withValues } from './env-sync';
 
 const root = path.resolve(__dirname, '..');
 const envFile = path.join(root, '.env');
@@ -11,7 +11,8 @@ const exampleFile = path.join(root, '.env.example');
 // Phase 1 kept the key in a file; reusing it keeps already issued tokens valid.
 const legacyIdentityKeyFile = path.join(root, 'keys/identity/jwt-private.pem');
 const identityKeyVariable = 'IDENTITY_JWT_PRIVATE_KEY';
-// The jobs are not listed: compose runs them as dependencies of identity.
+// Published ahead of use, so the first rotation already finds it in every verifier's cache.
+const nextIdentityKeyVariable = 'IDENTITY_JWT_NEXT_PRIVATE_KEY';
 const STACK = [
   'postgres',
   'mongo',
@@ -40,21 +41,29 @@ function syncEnvFile(): void {
   }
 }
 
-function generateIdentityKey(): void {
+function newRsaKey(): string {
+  return generateKeyPairSync('rsa', {
+    modulusLength: 3072,
+    privateKeyEncoding: { type: 'pkcs8', format: 'pem' },
+    publicKeyEncoding: { type: 'spki', format: 'pem' },
+  }).privateKey;
+}
+
+function storeKeyIfMissing(variable: string, privateKey: () => string): void {
   const current = readFileSync(envFile, 'utf8');
-  if (parseEnv(current)[identityKeyVariable]) {
+  if (parseEnv(current)[variable]) {
     return;
   }
-  const privateKey = existsSync(legacyIdentityKeyFile)
-    ? readFileSync(legacyIdentityKeyFile, 'utf8')
-    : generateKeyPairSync('rsa', {
-        modulusLength: 3072,
-        privateKeyEncoding: { type: 'pkcs8', format: 'pem' },
-        publicKeyEncoding: { type: 'spki', format: 'pem' },
-      }).privateKey;
-  const encoded = Buffer.from(privateKey).toString('base64');
-  writeFileSync(envFile, `${current.trimEnd()}\n\n${identityKeyVariable}=${encoded}\n`);
-  process.stdout.write(`stored the identity JWT signing key in .env (${identityKeyVariable})\n`);
+  const encoded = Buffer.from(privateKey()).toString('base64');
+  writeFileSync(envFile, withValues(current, { [variable]: encoded }));
+  process.stdout.write(`stored an identity JWT signing key in .env (${variable})\n`);
+}
+
+function generateIdentityKeys(): void {
+  storeKeyIfMissing(identityKeyVariable, () =>
+    existsSync(legacyIdentityKeyFile) ? readFileSync(legacyIdentityKeyFile, 'utf8') : newRsaKey(),
+  );
+  storeKeyIfMissing(nextIdentityKeyVariable, newRsaKey);
 }
 
 /** Creates the local CA and the edge proxy's certificate once; they are reused afterwards. */
@@ -96,7 +105,7 @@ function run(description: string, command: string, args: string[]): void {
 }
 
 syncEnvFile();
-generateIdentityKey();
+generateIdentityKeys();
 generateEdgeCertificates();
 // Compose starts the infrastructure, runs the migration and seed jobs, then the services, each
 // waiting for what it depends on; nothing reaches the databases from the host.

@@ -12,7 +12,7 @@ const REPLACE_IF_CURRENT = `
 if redis.call('HGET', KEYS[1], 'tokenHash') ~= ARGV[1] then
   return 0
 end
-redis.call('HSET', KEYS[1], 'tokenHash', ARGV[2], 'expiresAt', ARGV[3])
+redis.call('HSET', KEYS[1], 'tokenHash', ARGV[2], 'expiresAt', ARGV[3], 'lastUsedAt', ARGV[4])
 redis.call('PEXPIREAT', KEYS[1], ARGV[3])
 redis.call('PEXPIREAT', KEYS[2], ARGV[3], 'GT')
 return 1
@@ -27,8 +27,12 @@ export class RedisRefreshSessionStore implements RefreshSessionStore {
     await this.redis
       .multi()
       .hset(sessionKey(session.familyId), {
+        sessionId: session.sessionId,
         userId: session.userId,
         tokenHash: session.tokenHash,
+        userAgent: session.userAgent ?? '',
+        startedAt: String(session.startedAt.getTime()),
+        lastUsedAt: String(session.lastUsedAt.getTime()),
         expiresAt: String(expiresAt),
       })
       .pexpireat(sessionKey(session.familyId), expiresAt)
@@ -39,17 +43,25 @@ export class RedisRefreshSessionStore implements RefreshSessionStore {
   }
 
   async find(familyId: string): Promise<RefreshSession | null> {
-    const fields = await this.redis.hgetall(sessionKey(familyId));
-    const { userId, tokenHash, expiresAt } = fields;
-    if (userId === undefined || tokenHash === undefined || expiresAt === undefined) {
-      return null;
+    return toSession(familyId, await this.redis.hgetall(sessionKey(familyId)));
+  }
+
+  async listForUser(userId: string): Promise<RefreshSession[]> {
+    const familyIds = await this.redis.smembers(userSessionsKey(userId));
+    if (familyIds.length === 0) {
+      return [];
     }
-    return RefreshSession.restore({
-      familyId,
-      userId,
-      tokenHash,
-      expiresAt: new Date(Number(expiresAt)),
-    });
+    const pipeline = this.redis.pipeline();
+    for (const familyId of familyIds) {
+      pipeline.hgetall(sessionKey(familyId));
+    }
+    const results = (await pipeline.exec()) ?? [];
+    // A family whose hash already expired is still in the index until the index itself expires.
+    return familyIds
+      .map((familyId, index) =>
+        toSession(familyId, (results[index]?.[1] ?? {}) as Record<string, string>),
+      )
+      .filter((session): session is RefreshSession => session !== null);
   }
 
   async replace(current: RefreshSession, next: RefreshSession): Promise<boolean> {
@@ -61,6 +73,7 @@ export class RedisRefreshSessionStore implements RefreshSessionStore {
       current.tokenHash,
       next.tokenHash,
       String(next.expiresAt.getTime()),
+      String(next.lastUsedAt.getTime()),
     );
     return replaced === 1;
   }
@@ -74,6 +87,23 @@ export class RedisRefreshSessionStore implements RefreshSessionStore {
     await transaction.exec();
   }
 
+  async revokeEverySession(): Promise<number> {
+    const revoked = await this.deleteMatching(sessionKey('*'));
+    await this.deleteMatching(userSessionsKey('*'));
+    return revoked;
+  }
+
+  private async deleteMatching(pattern: string): Promise<number> {
+    let deleted = 0;
+    for await (const keys of this.redis.scanStream({ match: pattern, count: SCAN_BATCH })) {
+      const batch = keys as string[];
+      if (batch.length > 0) {
+        deleted += await this.redis.del(...batch);
+      }
+    }
+    return deleted;
+  }
+
   async revokeAllForUser(userId: string): Promise<void> {
     const familyIds = await this.redis.smembers(userSessionsKey(userId));
     await this.redis
@@ -81,4 +111,31 @@ export class RedisRefreshSessionStore implements RefreshSessionStore {
       .del(userSessionsKey(userId), ...familyIds.map(sessionKey))
       .exec();
   }
+}
+
+const SCAN_BATCH = 500;
+
+function toSession(familyId: string, fields: Record<string, string>): RefreshSession | null {
+  const { sessionId, userId, tokenHash, userAgent, startedAt, lastUsedAt, expiresAt } = fields;
+  // Sessions written before session metadata existed lack these fields; their users sign in again.
+  if (
+    sessionId === undefined ||
+    userId === undefined ||
+    tokenHash === undefined ||
+    startedAt === undefined ||
+    lastUsedAt === undefined ||
+    expiresAt === undefined
+  ) {
+    return null;
+  }
+  return RefreshSession.restore({
+    familyId,
+    sessionId,
+    userId,
+    tokenHash,
+    userAgent: userAgent === undefined || userAgent === '' ? null : userAgent,
+    startedAt: new Date(Number(startedAt)),
+    lastUsedAt: new Date(Number(lastUsedAt)),
+    expiresAt: new Date(Number(expiresAt)),
+  });
 }

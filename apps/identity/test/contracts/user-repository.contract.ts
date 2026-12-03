@@ -1,4 +1,4 @@
-import { ConcurrentUpdateError, UserAlreadyExistsError } from '../../src/application/errors';
+import { UserAlreadyExistsError } from '../../src/application/errors';
 import type { UserRepository } from '../../src/application/ports';
 import { Cpf } from '../../src/domain/cpf';
 import { Email } from '../../src/domain/email';
@@ -99,51 +99,5 @@ export function userRepositoryContract(create: () => Promise<UserRepository>): v
     await repository.add(second);
 
     await expect(repository.findById(second.id)).resolves.toMatchObject({ cpf: null });
-  });
-
-  it('persists the login history and bumps the version on update', async () => {
-    const user = customer();
-    await repository.add(user);
-    const loaded = await repository.findById(user.id);
-    for (let attempt = 0; attempt < 5; attempt += 1) {
-      loaded?.recordFailedLogin(NOW);
-    }
-
-    await repository.update(loaded as User);
-
-    const reloaded = await repository.findById(user.id);
-    expect(reloaded?.failedLoginAttempts).toBe(5);
-    expect(reloaded?.lockedUntil).toEqual(new Date('2026-12-01T12:15:00.123Z'));
-    expect(reloaded?.version).toBe(1);
-  });
-
-  it('rejects an update made from a stale version', async () => {
-    const user = customer();
-    await repository.add(user);
-    const first = (await repository.findById(user.id)) as User;
-    const second = (await repository.findById(user.id)) as User;
-    first.recordFailedLogin(NOW);
-    second.recordFailedLogin(NOW);
-    await repository.update(first);
-
-    await expect(repository.update(second)).rejects.toThrow(ConcurrentUpdateError);
-    await expect(repository.findById(user.id)).resolves.toMatchObject({
-      failedLoginAttempts: 1,
-      version: 1,
-    });
-  });
-
-  it('rejects an update of a user that does not exist', async () => {
-    await expect(repository.update(customer())).rejects.toThrow(ConcurrentUpdateError);
-  });
-
-  it('returns copies: changing a loaded user does not change the stored one', async () => {
-    const user = customer();
-    await repository.add(user);
-    const loaded = (await repository.findById(user.id)) as User;
-
-    loaded.recordFailedLogin(NOW);
-
-    await expect(repository.findById(user.id)).resolves.toMatchObject({ failedLoginAttempts: 0 });
   });
 }

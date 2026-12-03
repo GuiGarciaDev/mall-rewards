@@ -3,6 +3,7 @@ import {
   FakeAccessTokenIssuer,
   FakePasswordHasher,
   FakeTokenHasher,
+  InMemoryLoginAttemptStore,
   InMemoryRefreshSessionStore,
   InMemoryUserRepository,
   SequentialSecretGenerator,
@@ -10,12 +11,14 @@ import {
 import { Email } from '../domain/email';
 import { InvalidCpfError, InvalidEmailError, WeakPasswordError } from '../domain/errors';
 import { Role } from '../domain/role';
-import { LOCKOUT_DURATION_MS, User } from '../domain/user';
+import { delayAfter, MAX_DELAY_MS } from '../domain/login-throttle';
+import { User } from '../domain/user';
 import {
-  ConcurrentUpdateError,
   InvalidCredentialsError,
   InvalidRefreshTokenError,
+  LoginThrottledError,
   RefreshTokenReusedError,
+  SessionNotFoundError,
   UserAlreadyExistsError,
   UserNotFoundError,
 } from './errors';
@@ -23,15 +26,19 @@ import { SessionTokens, type TokenPair } from './session-tokens';
 import {
   EnsureAdmin,
   GetMe,
+  ListSessions,
   Login,
   Logout,
   LogoutAll,
   RefreshUserSession,
   RegisterCustomer,
+  RevokeSession,
 } from './use-cases';
 
 const NOW = new Date('2026-12-01T12:00:00.000Z');
-const SEVEN_DAYS = 7 * 24 * 60 * 60 * 1000;
+const DAY = 24 * 60 * 60 * 1000;
+const SEVEN_DAYS = 7 * DAY;
+const THIRTY_DAYS = 30 * DAY;
 const PASSWORD = 'correct-horse-1';
 
 const registration = {
@@ -46,9 +53,10 @@ function setup() {
   const ids = new SequentialIdGenerator();
   const users = new InMemoryUserRepository();
   const sessions = new InMemoryRefreshSessionStore();
+  const attempts = new InMemoryLoginAttemptStore();
   const hasher = new FakePasswordHasher();
   const tokenHasher = new FakeTokenHasher();
-  const policy = { refreshTokenTtlMs: SEVEN_DAYS };
+  const policy = { refreshTokenTtlMs: SEVEN_DAYS, maxLifetimeMs: THIRTY_DAYS };
   const sessionTokens = new SessionTokens(
     sessions,
     new FakeAccessTokenIssuer(),
@@ -63,14 +71,17 @@ function setup() {
     clock,
     users,
     sessions,
+    attempts,
     hasher,
     tokenHasher,
     register: new RegisterCustomer(users, hasher, ids, clock),
-    login: new Login(users, hasher, sessionTokens, clock),
+    login: new Login(users, hasher, attempts, tokenHasher, sessionTokens, clock),
     refresh: new RefreshUserSession(users, sessions, sessionTokens, tokenHasher, clock, policy),
     logout: new Logout(sessions),
     logoutAll: new LogoutAll(sessions),
     getMe: new GetMe(users),
+    listSessions: new ListSessions(sessions, clock),
+    revokeSession: new RevokeSession(sessions),
     ensureAdmin: new EnsureAdmin(users, hasher, ids, clock),
   };
 }
@@ -83,11 +94,19 @@ async function registeredAndLoggedIn(harness: Harness): Promise<{ id: string; pa
   return { id, pair };
 }
 
-async function failLogins(harness: Harness, times: number): Promise<void> {
+async function failLogins(harness: Harness, times: number, email = registration.email) {
   for (let attempt = 0; attempt < times; attempt += 1) {
-    await expect(
-      harness.login.execute({ email: registration.email, password: 'wrong-pass-1' }),
-    ).rejects.toThrow(InvalidCredentialsError);
+    await expect(harness.login.execute({ email, password: 'wrong-pass-1' })).rejects.toThrow(
+      InvalidCredentialsError,
+    );
+  }
+}
+
+/** Fails `times` logins, each one as soon as the delay of the previous one is over. */
+async function failLoginsWaiting(harness: Harness, times: number): Promise<void> {
+  for (let failures = 1; failures <= times; failures += 1) {
+    await failLogins(harness, 1);
+    harness.clock.advanceBy(delayAfter(failures));
   }
 }
 
@@ -107,7 +126,6 @@ describe('RegisterCustomer', () => {
       email: Email.create('ana@example.com'),
       role: Role.CUSTOMER,
       createdAt: NOW,
-      failedLoginAttempts: 0,
     });
     expect(stored?.cpf?.value).toBe('52998224725');
   });
@@ -168,32 +186,42 @@ describe('RegisterCustomer', () => {
 });
 
 describe('Login', () => {
-  it('FR-ID03: returns a 15-minute access token and a 7-day refresh token', async () => {
+  it('FR-ID03 FR-ID14: returns a 15-minute access token of the new session and a 7-day refresh token', async () => {
     const harness = setup();
 
     const { id, pair } = await registeredAndLoggedIn(harness);
 
     expect(pair).toEqual({
-      accessToken: `access:${id}:CUSTOMER:2026-12-01T12:00:00.000Z`,
+      accessToken: `access:${id}:CUSTOMER:00000000-0000-4000-8000-000000000003:2026-12-01T12:00:00.000Z`,
       accessTokenExpiresAt: new Date('2026-12-01T12:15:00.000Z'),
       refreshToken: expect.stringMatching(/^[0-9a-f-]{36}\.secret0+1$/) as unknown,
       refreshTokenExpiresAt: new Date('2026-12-08T12:00:00.000Z'),
     });
   });
 
-  it('NFR-ID02: keeps only the hash of the refresh token in the session', async () => {
+  it('NFR-ID02 FR-ID14: keeps only the hash of the refresh token in the session, with when and from where', async () => {
     const harness = setup();
+    const { id } = await harness.register.execute(registration);
 
-    const { id, pair } = await registeredAndLoggedIn(harness);
+    const pair = await harness.login.execute({
+      email: registration.email,
+      password: PASSWORD,
+      userAgent: 'Phone/1',
+    });
 
     const familyId = pair.refreshToken.split('.')[0] as string;
     const session = await harness.sessions.find(familyId);
     expect(session?.toProps()).toEqual({
       familyId,
+      sessionId: sessionIdOf(pair),
       userId: id,
       tokenHash: harness.tokenHasher.hash(pair.refreshToken),
+      userAgent: 'Phone/1',
+      startedAt: NOW,
+      lastUsedAt: NOW,
       expiresAt: pair.refreshTokenExpiresAt,
     });
+    expect(sessionIdOf(pair)).not.toBe(familyId);
     expect(session?.tokenHash).not.toContain(pair.refreshToken);
   });
 
@@ -236,126 +264,141 @@ describe('Login', () => {
     expect(harness.hasher.verifications).toBe(2);
   });
 
-  it('FR-ID11: the 5th consecutive failure locks the account, even for the right password', async () => {
+  it('FR-ID11: three wrong passwords in a row cost nothing; a 4th attempt within 1 s is refused unchecked', async () => {
     const harness = setup();
     await harness.register.execute(registration);
+    await failLogins(harness, 3);
+    const verifications = harness.hasher.verifications;
+    harness.clock.advanceBy(999);
 
-    await failLogins(harness, 4);
+    const refused = await harness.login
+      .execute({ email: registration.email, password: PASSWORD })
+      .catch((error: unknown) => error);
+
+    expect(refused).toBeInstanceOf(LoginThrottledError);
+    expect((refused as LoginThrottledError).retryAfterMs).toBe(1);
+    expect(harness.hasher.verifications).toBe(verifications);
+  });
+
+  it('FR-ID11: never blocks the account: after many failures the right password works once the wait is over', async () => {
+    const harness = setup();
+    await harness.register.execute(registration);
+    await failLoginsWaiting(harness, 12);
+
+    harness.clock.advanceBy(MAX_DELAY_MS);
+
     await expect(
       harness.login.execute({ email: registration.email, password: PASSWORD }),
     ).resolves.toHaveProperty('accessToken');
-
-    await failLogins(harness, 5);
-    await expect(
-      harness.login.execute({ email: registration.email, password: PASSWORD }),
-    ).rejects.toThrow(InvalidCredentialsError);
-    const user = await harness.users.findByEmail(Email.create(registration.email));
-    expect(user?.lockedUntil).toEqual(new Date(NOW.getTime() + LOCKOUT_DURATION_MS));
   });
 
-  it('FR-ID11: does not verify the password while the account is locked', async () => {
+  it('FR-ID11: a success clears the failures, so the next three mistakes are free again', async () => {
     const harness = setup();
     await harness.register.execute(registration);
-    await failLogins(harness, 5);
-    const verificationsWhenLocked = harness.hasher.verifications;
+    await failLoginsWaiting(harness, 5);
+    harness.clock.advanceBy(MAX_DELAY_MS);
+    await harness.login.execute({ email: registration.email, password: PASSWORD });
+
+    await failLogins(harness, 3);
 
     await expect(
       harness.login.execute({ email: registration.email, password: PASSWORD }),
-    ).rejects.toThrow(InvalidCredentialsError);
-
-    expect(harness.hasher.verifications).toBe(verificationsWhenLocked);
+    ).rejects.toThrow(LoginThrottledError);
   });
 
-  it('FR-ID11: releases the account 15 minutes later and clears the history', async () => {
+  it('FR-ID11: attempts refused during the wait are not counted and do not extend it', async () => {
     const harness = setup();
     await harness.register.execute(registration);
-    await failLogins(harness, 5);
+    await failLogins(harness, 3);
+    for (let refused = 0; refused < 5; refused += 1) {
+      await expect(
+        harness.login.execute({ email: registration.email, password: 'wrong-pass-1' }),
+      ).rejects.toThrow(LoginThrottledError);
+    }
 
-    harness.clock.advanceBy(LOCKOUT_DURATION_MS - 1);
-    await expect(
-      harness.login.execute({ email: registration.email, password: PASSWORD }),
-    ).rejects.toThrow(InvalidCredentialsError);
+    harness.clock.advanceBy(1_000);
 
-    harness.clock.advanceBy(1);
     await expect(
       harness.login.execute({ email: registration.email, password: PASSWORD }),
     ).resolves.toHaveProperty('accessToken');
-    await expect(
-      harness.users.findByEmail(Email.create(registration.email)),
-    ).resolves.toMatchObject({ failedLoginAttempts: 0, lockedUntil: null });
   });
 
-  it('a successful login with no failures does not write to the repository', async () => {
-    const harness = setup();
-    const { id } = await registeredAndLoggedIn(harness);
-
-    await expect(harness.users.findById(id)).resolves.toMatchObject({ version: 0 });
-  });
-
-  it('FR-ID11: retries the failure count when another login changed the user meanwhile', async () => {
+  it('NFR-ID04 FR-ID11: an unknown or malformed email is delayed exactly like an existing account', async () => {
     const harness = setup();
     await harness.register.execute(registration);
-    const stale = (await harness.users.findByEmail(Email.create(registration.email))) as User;
-    jest.spyOn(harness.users, 'findByEmail').mockImplementationOnce(async () => {
-      await failLogins(harness, 1);
-      return stale;
-    });
+    const waits = [];
+    for (const email of [registration.email, 'nobody@example.com', 'not-an-email']) {
+      await failLogins(harness, 3, email);
+      waits.push(
+        await harness.login
+          .execute({ email, password: PASSWORD })
+          .catch((error: unknown) => (error as LoginThrottledError).retryAfterMs),
+      );
+    }
 
-    await expect(
-      harness.login.execute({ email: registration.email, password: 'wrong-pass-1' }),
-    ).rejects.toThrow(InvalidCredentialsError);
-
-    await expect(harness.users.findById(stale.id)).resolves.toMatchObject({
-      failedLoginAttempts: 2,
-      version: 2,
-    });
+    expect(waits).toEqual([1_000, 1_000, 1_000]);
   });
 
-  it('FR-ID11: denies a correct password if concurrent failures locked the account', async () => {
+  it('FR-ID11: counts an email however it is written, and each email on its own', async () => {
     const harness = setup();
     await harness.register.execute(registration);
-    await failLogins(harness, 1);
-    const stale = (await harness.users.findByEmail(Email.create(registration.email))) as User;
-    await failLogins(harness, 4);
-    jest.spyOn(harness.users, 'findByEmail').mockResolvedValueOnce(stale);
+    await harness.register.execute({
+      ...registration,
+      email: 'bia@example.com',
+      cpf: '111.444.777-35',
+    });
+    await failLogins(harness, 3, ' ANA@Example.com ');
 
     await expect(
       harness.login.execute({ email: registration.email, password: PASSWORD }),
+    ).rejects.toThrow(LoginThrottledError);
+    await expect(
+      harness.login.execute({ email: 'bia@example.com', password: PASSWORD }),
+    ).resolves.toHaveProperty('accessToken');
+  });
+
+  it('FR-ID11: counts a malformed email however it is written, apart from other malformed emails', async () => {
+    const harness = setup();
+    await failLogins(harness, 3, ' Not-An-Email ');
+
+    await expect(
+      harness.login.execute({ email: 'not-an-email', password: PASSWORD }),
+    ).rejects.toThrow(LoginThrottledError);
+    await expect(
+      harness.login.execute({ email: 'other-junk', password: PASSWORD }),
     ).rejects.toThrow(InvalidCredentialsError);
   });
 
-  it('gives up when the user disappears during the retry', async () => {
+  it('FR-ID11: an attempt that loses the race to count reads the state again and honours the wait it finds', async () => {
     const harness = setup();
     await harness.register.execute(registration);
-    jest.spyOn(harness.users, 'update').mockRejectedValueOnce(new ConcurrentUpdateError('x'));
-    jest.spyOn(harness.users, 'findById').mockResolvedValueOnce(null);
+    await failLogins(harness, 3);
+    jest.spyOn(harness.attempts, 'find').mockResolvedValueOnce(null);
 
     await expect(
-      harness.login.execute({ email: registration.email, password: 'wrong-pass-1' }),
-    ).rejects.toThrow(InvalidCredentialsError);
+      harness.login.execute({ email: registration.email, password: PASSWORD }),
+    ).rejects.toThrow(LoginThrottledError);
   });
 
-  it('stops retrying after 10 concurrent update conflicts', async () => {
+  it('FR-ID11: after losing the race 10 times, asks the caller to wait 1 s instead of checking the password', async () => {
     const harness = setup();
     await harness.register.execute(registration);
-    const update = jest
-      .spyOn(harness.users, 'update')
-      .mockRejectedValue(new ConcurrentUpdateError('x'));
+    const replace = jest.spyOn(harness.attempts, 'replace').mockResolvedValue(false);
 
-    await expect(
-      harness.login.execute({ email: registration.email, password: 'wrong-pass-1' }),
-    ).rejects.toThrow(ConcurrentUpdateError);
-    expect(update.mock.calls).toHaveLength(10);
+    const refused = await harness.login
+      .execute({ email: registration.email, password: PASSWORD })
+      .catch((error: unknown) => error);
+
+    expect(refused).toBeInstanceOf(LoginThrottledError);
+    expect((refused as LoginThrottledError).retryAfterMs).toBe(1_000);
+    expect(replace.mock.calls).toHaveLength(10);
+    expect(harness.hasher.verifications).toBe(0);
   });
 
-  it('propagates unexpected repository errors', async () => {
-    const harness = setup();
-    await harness.register.execute(registration);
-    jest.spyOn(harness.users, 'update').mockRejectedValueOnce(new Error('database down'));
-
-    await expect(
-      harness.login.execute({ email: registration.email, password: 'wrong-pass-1' }),
-    ).rejects.toThrow('database down');
+  it('describes the wait in the error message', () => {
+    expect(new LoginThrottledError(1_000).message).toBe(
+      'Too many failed sign-in attempts. Wait before trying again.',
+    );
   });
 });
 
@@ -369,7 +412,7 @@ describe('RefreshUserSession', () => {
 
     const familyId = pair.refreshToken.split('.')[0] as string;
     expect(rotated).toEqual({
-      accessToken: `access:${id}:CUSTOMER:2026-12-01T12:01:00.000Z`,
+      accessToken: `access:${id}:CUSTOMER:00000000-0000-4000-8000-000000000003:2026-12-01T12:01:00.000Z`,
       accessTokenExpiresAt: new Date('2026-12-01T12:16:00.000Z'),
       refreshToken: expect.stringMatching(new RegExp(`^${familyId}\\.secret0+2$`)) as unknown,
       refreshTokenExpiresAt: new Date('2026-12-08T12:01:00.000Z'),
@@ -541,6 +584,195 @@ describe('LogoutAll', () => {
     await expect(
       harness.refresh.execute({ refreshToken: other.refreshToken }),
     ).resolves.toHaveProperty('accessToken');
+  });
+});
+
+/** The session id an access token of the fake issuer carries. */
+function sessionIdOf(pair: TokenPair): string {
+  return pair.accessToken.split(':')[3] as string;
+}
+
+async function registerBia(harness: Harness): Promise<{ id: string; pair: TokenPair }> {
+  const { id } = await harness.register.execute({
+    ...registration,
+    email: 'bia@example.com',
+    cpf: '111.444.777-35',
+  });
+  const pair = await harness.login.execute({ email: 'bia@example.com', password: PASSWORD });
+  return { id, pair };
+}
+
+describe('session lifetime', () => {
+  it('NFR-ID07: a session refreshed every 6 days still refreshes 1 ms before 30 days, with only that 1 ms left', async () => {
+    const harness = setup();
+    let { pair } = await registeredAndLoggedIn(harness);
+    for (const day of [6, 12, 18, 24]) {
+      harness.clock.set(new Date(NOW.getTime() + day * DAY));
+      pair = await harness.refresh.execute({ refreshToken: pair.refreshToken });
+    }
+    harness.clock.set(new Date(NOW.getTime() + THIRTY_DAYS - 1));
+
+    const last = await harness.refresh.execute({ refreshToken: pair.refreshToken });
+
+    expect(last.refreshTokenExpiresAt).toEqual(new Date(NOW.getTime() + THIRTY_DAYS));
+  });
+
+  it('NFR-ID07: at exactly 30 days the refresh fails and the session is gone, though its last token was 6 days old', async () => {
+    const harness = setup();
+    let { pair } = await registeredAndLoggedIn(harness);
+    for (const day of [6, 12, 18, 24]) {
+      harness.clock.set(new Date(NOW.getTime() + day * DAY));
+      pair = await harness.refresh.execute({ refreshToken: pair.refreshToken });
+    }
+    harness.clock.set(new Date(NOW.getTime() + THIRTY_DAYS));
+
+    await expect(harness.refresh.execute({ refreshToken: pair.refreshToken })).rejects.toThrow(
+      InvalidRefreshTokenError,
+    );
+    await expect(
+      harness.sessions.find(pair.refreshToken.split('.')[0] as string),
+    ).resolves.toBeNull();
+  });
+
+  it('NFR-ID07: the refresh token TTL is the smaller of 7 days and the time left in the session', async () => {
+    const harness = setup();
+    const { pair } = await registeredAndLoggedIn(harness);
+    harness.clock.set(new Date(NOW.getTime() + 5 * DAY));
+    const early = await harness.refresh.execute({ refreshToken: pair.refreshToken });
+    harness.clock.set(new Date(NOW.getTime() + 11 * DAY));
+    const middle = await harness.refresh.execute({ refreshToken: early.refreshToken });
+    harness.clock.set(new Date(NOW.getTime() + 17 * DAY));
+    const later = await harness.refresh.execute({ refreshToken: middle.refreshToken });
+    harness.clock.set(new Date(NOW.getTime() + 23 * DAY + 1));
+
+    const late = await harness.refresh.execute({ refreshToken: later.refreshToken });
+
+    expect(early.refreshTokenExpiresAt).toEqual(new Date(NOW.getTime() + 12 * DAY));
+    expect(late.refreshTokenExpiresAt).toEqual(new Date(NOW.getTime() + THIRTY_DAYS));
+  });
+});
+
+describe('ListSessions', () => {
+  it("FR-ID14: lists the user's sessions, most recently used first, flagging the current one", async () => {
+    const harness = setup();
+    const { id } = await harness.register.execute(registration);
+    const phone = await harness.login.execute({
+      email: registration.email,
+      password: PASSWORD,
+      userAgent: 'Phone/1',
+    });
+    harness.clock.advanceBy(60_000);
+    const laptop = await harness.login.execute({
+      email: registration.email,
+      password: PASSWORD,
+      userAgent: 'Laptop/2',
+    });
+    harness.clock.advanceBy(60_000);
+    await harness.refresh.execute({ refreshToken: phone.refreshToken });
+    harness.clock.advanceBy(60_000);
+    const tablet = await harness.login.execute({
+      email: registration.email,
+      password: PASSWORD,
+      userAgent: 'Tablet/3',
+    });
+    await registerBia(harness);
+
+    const sessions = await harness.listSessions.execute({
+      userId: id,
+      currentSessionId: sessionIdOf(laptop),
+    });
+
+    expect(sessions).toEqual([
+      {
+        id: sessionIdOf(tablet),
+        createdAt: new Date('2026-12-01T12:03:00.000Z'),
+        lastUsedAt: new Date('2026-12-01T12:03:00.000Z'),
+        userAgent: 'Tablet/3',
+        current: false,
+      },
+      {
+        id: sessionIdOf(phone),
+        createdAt: NOW,
+        lastUsedAt: new Date('2026-12-01T12:02:00.000Z'),
+        userAgent: 'Phone/1',
+        current: false,
+      },
+      {
+        id: sessionIdOf(laptop),
+        createdAt: new Date('2026-12-01T12:01:00.000Z'),
+        lastUsedAt: new Date('2026-12-01T12:01:00.000Z'),
+        userAgent: 'Laptop/2',
+        current: true,
+      },
+    ]);
+  });
+
+  it('FR-ID14: orders sessions used at the same time by id, and flags none for a token without a session', async () => {
+    const harness = setup();
+    const { id, pair: first } = await registeredAndLoggedIn(harness);
+    const second = await harness.login.execute({ email: registration.email, password: PASSWORD });
+
+    const sessions = await harness.listSessions.execute({ userId: id, currentSessionId: null });
+
+    expect(sessions.map((session) => [session.id, session.current])).toEqual(
+      [
+        [sessionIdOf(first), false],
+        [sessionIdOf(second), false],
+      ].sort(([a], [b]) => String(a).localeCompare(String(b))),
+    );
+    expect(sessions.map((session) => session.userAgent)).toEqual([null, null]);
+  });
+
+  it('FR-ID14: leaves out a session at the moment it expires, and keeps it 1 ms before', async () => {
+    const harness = setup();
+    const { id } = await registeredAndLoggedIn(harness);
+    harness.clock.set(new Date(NOW.getTime() + SEVEN_DAYS - 1));
+    const before = await harness.listSessions.execute({ userId: id, currentSessionId: null });
+    harness.clock.advanceBy(1);
+
+    const after = await harness.listSessions.execute({ userId: id, currentSessionId: null });
+
+    expect(before).toHaveLength(1);
+    expect(after).toEqual([]);
+  });
+});
+
+describe('RevokeSession', () => {
+  it('FR-ID14: ends one session of the user; the others keep working', async () => {
+    const harness = setup();
+    const { id, pair: first } = await registeredAndLoggedIn(harness);
+    const second = await harness.login.execute({ email: registration.email, password: PASSWORD });
+
+    await harness.revokeSession.execute({ userId: id, sessionId: sessionIdOf(first) });
+
+    await expect(harness.refresh.execute({ refreshToken: first.refreshToken })).rejects.toThrow(
+      InvalidRefreshTokenError,
+    );
+    await expect(
+      harness.refresh.execute({ refreshToken: second.refreshToken }),
+    ).resolves.toHaveProperty('accessToken');
+  });
+
+  it('FR-ID14: a session of another user is not found, and keeps working', async () => {
+    const harness = setup();
+    const { id: ana } = await registeredAndLoggedIn(harness);
+    const { pair: bia } = await registerBia(harness);
+
+    await expect(
+      harness.revokeSession.execute({ userId: ana, sessionId: sessionIdOf(bia) }),
+    ).rejects.toThrow(SessionNotFoundError);
+    await expect(
+      harness.refresh.execute({ refreshToken: bia.refreshToken }),
+    ).resolves.toHaveProperty('accessToken');
+  });
+
+  it('FR-ID14: an unknown session is not found', async () => {
+    const harness = setup();
+    const { id } = await registeredAndLoggedIn(harness);
+
+    await expect(
+      harness.revokeSession.execute({ userId: id, sessionId: 'missing' }),
+    ).rejects.toThrow('Session not found.');
   });
 });
 

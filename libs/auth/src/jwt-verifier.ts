@@ -10,6 +10,8 @@ import {
 export interface AuthenticatedUser {
   id: string;
   role: string;
+  /** The `sid` claim: the login session the token belongs to, absent from tokens without one. */
+  sessionId: string | null;
 }
 
 export interface JwtVerifierOptions {
@@ -49,11 +51,14 @@ export class JwtVerifier {
       throw new InvalidTokenError({ cause: error });
     }
 
-    const { sub, role } = payload;
+    const { sub, role, sid } = payload;
     if (typeof sub !== 'string' || sub === '' || typeof role !== 'string' || role === '') {
       throw new InvalidTokenError();
     }
-    return { id: sub, role };
+    if (sid !== undefined && (typeof sid !== 'string' || sid === '')) {
+      throw new InvalidTokenError();
+    }
+    return { id: sub, role, sessionId: sid ?? null };
   }
 }
 

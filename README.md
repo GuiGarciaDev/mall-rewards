@@ -25,7 +25,7 @@ Prerequisites: Node.js 26, npm 11 and Docker.
 
 ```bash
 npm install
-npm run setup           # signing key, then the stack: infrastructure, migration and seed jobs, identity and gateway
+npm run setup           # signing keys and local CA, then the stack: infrastructure, jobs, identity, gateway and edge
 npm test
 curl --cacert keys/edge/ca.crt https://127.0.0.1:8443/.well-known/jwks.json   # through the edge proxy and the gateway
 ```
@@ -35,8 +35,10 @@ curl --cacert keys/edge/ca.crt https://127.0.0.1:8443/.well-known/jwks.json   # 
 - [Requirements](docs/requirements.md)
 - [Implementation plan](docs/implementation-plan.md)
 - [Architecture decision records (ADRs)](docs/adr)
+- Runbooks: [signing key rotation](docs/runbooks/signing-key-rotation.md) · [compromised signing key](docs/runbooks/signing-key-compromise.md)
 - Phase reports:
   - [Phase 00 — Foundation](docs/phases/phase-00-foundation/README.md)
   - [Phase 01 — Identity and cross-cutting libraries](docs/phases/phase-01-identity/README.md)
   - [Phase 02 — Gateway](docs/phases/phase-02-gateway/README.md)
   - [Phase 02A — Edge and network hardening](docs/phases/phase-02a-edge-hardening/README.md)
+  - [Phase 02B — Sessions and signing keys](docs/phases/phase-02b-sessions-and-keys/README.md)

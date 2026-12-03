@@ -1,11 +1,25 @@
-import { Body, Controller, Get, Header, HttpCode, Inject, Post } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Delete,
+  Get,
+  Header,
+  Headers,
+  HttpCode,
+  Inject,
+  Param,
+  ParseUUIDPipe,
+  Post,
+} from '@nestjs/common';
 import {
   ApiConflictResponse,
   ApiCreatedResponse,
   ApiNoContentResponse,
+  ApiNotFoundResponse,
   ApiOkResponse,
   ApiOperation,
   ApiTags,
+  ApiTooManyRequestsResponse,
   ApiUnauthorizedResponse,
   ApiUnprocessableEntityResponse,
 } from '@nestjs/swagger';
@@ -15,13 +29,16 @@ import type { Logger } from '@mall/logger';
 import type { JSONWebKeySet } from 'jose';
 import { RefreshTokenReusedError } from '../../application/errors';
 import type { TokenPair } from '../../application/session-tokens';
+import { JWKS_CACHE_SECONDS } from '../jwt/key-set';
 import {
   GetMe,
+  ListSessions,
   Login,
   Logout,
   LogoutAll,
   RefreshUserSession,
   RegisterCustomer,
+  RevokeSession,
 } from '../../application/use-cases';
 import {
   LoginRequest,
@@ -29,6 +46,7 @@ import {
   RefreshTokenRequest,
   RegisterCustomerRequest,
   RegisterCustomerResponse,
+  SessionResponse,
   TokenResponse,
 } from './dtos';
 
@@ -46,6 +64,8 @@ export class AuthController {
     private readonly logout: Logout,
     private readonly logoutAll: LogoutAll,
     private readonly getMe: GetMe,
+    private readonly listSessions: ListSessions,
+    private readonly revokeSession: RevokeSession,
     @Inject(CLOCK) private readonly clock: Clock,
     @Inject(LOGGER) private readonly logger: Logger,
   ) {}
@@ -65,9 +85,21 @@ export class AuthController {
   @HttpCode(200)
   @ApiOperation({ summary: 'Exchanges credentials for a token pair (FR-ID03, FR-ID11)' })
   @ApiOkResponse({ type: TokenResponse })
-  @ApiUnauthorizedResponse({ description: 'Invalid credentials or locked account.' })
-  async signIn(@Body() body: LoginRequest): Promise<TokenResponse> {
-    return this.toResponse(await this.login.execute(body));
+  @ApiUnauthorizedResponse({ description: 'Invalid credentials.' })
+  @ApiTooManyRequestsResponse({
+    description: 'Too many failed attempts for this email: wait the Retry-After seconds.',
+  })
+  async signIn(
+    @Body() body: LoginRequest,
+    @Headers('user-agent') userAgent: string | undefined,
+  ): Promise<TokenResponse> {
+    return this.toResponse(
+      await this.login.execute({
+        email: body.email,
+        password: body.password,
+        userAgent: userAgent ?? null,
+      }),
+    );
   }
 
   @Post('refresh')
@@ -103,6 +135,38 @@ export class AuthController {
     await this.logoutAll.execute({ userId: user.id });
   }
 
+  @Get('sessions')
+  @Authenticated()
+  @ApiOperation({
+    summary: 'Active sessions of the current user, most recently used first (FR-ID14)',
+  })
+  @ApiOkResponse({ type: SessionResponse, isArray: true })
+  async sessions(@CurrentUser() user: AuthenticatedUser): Promise<SessionResponse[]> {
+    const sessions = await this.listSessions.execute({
+      userId: user.id,
+      currentSessionId: user.sessionId,
+    });
+    return sessions.map((session) => ({
+      ...session,
+      createdAt: session.createdAt.toISOString(),
+      lastUsedAt: session.lastUsedAt.toISOString(),
+    }));
+  }
+
+  @Delete('sessions/:id')
+  @HttpCode(204)
+  @Authenticated()
+  @ApiOperation({ summary: 'Ends one session of the current user (FR-ID14)' })
+  @ApiNoContentResponse()
+  @ApiNotFoundResponse({ description: 'The user has no session with this id.' })
+  async endSession(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id', new ParseUUIDPipe()) sessionId: string,
+  ): Promise<void> {
+    await this.revokeSession.execute({ userId: user.id, sessionId });
+    this.logger.info({ userId: user.id, sessionId }, 'session revoked by its user');
+  }
+
   @Get('me')
   @Authenticated()
   @ApiOperation({ summary: 'Profile of the current user (FR-ID09)' })
@@ -129,13 +193,16 @@ export class AuthController {
 @ApiTags('keys')
 @Controller('.well-known')
 export class JwksController {
-  constructor(@Inject(JWKS) private readonly jwks: JSONWebKeySet) {}
+  constructor(@Inject(JWKS) private readonly jwks: () => JSONWebKeySet) {}
 
   @Get('jwks.json')
-  @Header('Cache-Control', 'public, max-age=300')
-  @ApiOperation({ summary: 'Public keys that verify the access tokens (FR-ID10)' })
+  @Header('Cache-Control', `public, max-age=${String(JWKS_CACHE_SECONDS)}`)
+  @ApiOperation({
+    summary:
+      'Public keys that verify the access tokens: the active, the next and the recently retired ones (FR-ID10, NFR-ID06)',
+  })
   @ApiOkResponse({ description: 'JSON Web Key Set (RFC 7517).' })
   keys(): JSONWebKeySet {
-    return this.jwks;
+    return this.jwks();
   }
 }

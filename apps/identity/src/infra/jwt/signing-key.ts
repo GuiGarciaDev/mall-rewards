@@ -1,5 +1,5 @@
 import { ACCESS_TOKEN_ALGORITHM } from '@mall/auth';
-import { calculateJwkThumbprint, exportJWK, importPKCS8, type JSONWebKeySet, type JWK } from 'jose';
+import { calculateJwkThumbprint, exportJWK, importPKCS8, type JWK } from 'jose';
 import { createPrivateKey, createPublicKey } from 'node:crypto';
 
 export interface SigningKey {
@@ -22,8 +22,4 @@ export async function signingKeyFromPem(privateKeyPem: string): Promise<SigningK
   const publicJwk: JWK = { ...thumbprintInput, kid, alg: ACCESS_TOKEN_ALGORITHM, use: 'sig' };
 
   return { kid, privateKey, publicJwk };
-}
-
-export function jwksOf(key: SigningKey): JSONWebKeySet {
-  return { keys: [key.publicJwk] };
 }
