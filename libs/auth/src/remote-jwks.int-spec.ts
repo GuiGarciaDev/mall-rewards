@@ -51,6 +51,7 @@ describe('remote JWKS', () => {
     await expect(verifier.verify(await key.sign())).resolves.toEqual({
       id: 'user-1',
       role: 'CUSTOMER',
+      sessionId: null,
     });
     await expect(verifier.verify(await key.sign())).resolves.toMatchObject({ id: 'user-1' });
     expect(requests).toBe(1);
