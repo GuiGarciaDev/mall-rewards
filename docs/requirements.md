@@ -78,7 +78,7 @@ Every test that covers a requirement carries the ID in its name: `it('FR-PU06: r
 - **NFR-GW04** Helmet, restricted CORS, 1 MB maximum payload.
 - **NFR-GW05** Proxy overhead p95 < 20 ms.
 - **NFR-GW06** The client IP used by the rate limit comes from `X-Forwarded-For` only through the configured trusted proxies; any other value of the header is ignored.
-- **NFR-GW07** Without Redis, the rate limit keeps working per instance (in memory) and a circuit breaker stops waiting on Redis; readiness reports `degraded`. The in-memory counter is bounded: entries expire with their window and are swept periodically, a maximum number of entries drops the oldest, and IPv6 clients are counted by their `/64` prefix.
+- **NFR-GW07** Without Redis, the rate limit keeps working per instance (in memory) and a circuit breaker stops waiting on Redis; readiness reports `degraded`. The in-memory counter is bounded: entries expire with their window and are swept periodically, a maximum number of entries drops the oldest, and IPv6 clients are counted by their `/64` prefix (in Redis as well).
 - **NFR-GW08** Access tokens of a revoked session (logout, reuse detection, revoked session, logout from all sessions) are rejected by the gateway within 5 s of the revocation, before they expire.
 - **NFR-GW09** The edge proxy applies a coarse per-IP request limit in fixed memory (Nginx `limit_req`), answering 429. It complements NFR-GW01 and does not replace it: the edge neither reads the JWT nor shares its count between instances.
 

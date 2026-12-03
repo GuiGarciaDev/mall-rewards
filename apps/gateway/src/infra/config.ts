@@ -44,6 +44,9 @@ export const gatewayConfigSchema = z
     GATEWAY_CIRCUIT_OPEN_MS: positiveInteger.default(30_000),
     GATEWAY_RATE_LIMIT_PER_MINUTE: positiveInteger.default(100),
     GATEWAY_LOGIN_RATE_LIMIT_PER_MINUTE: positiveInteger.default(10),
+    GATEWAY_RATE_LIMIT_STORE_FAILURE_THRESHOLD: positiveInteger.default(3),
+    GATEWAY_RATE_LIMIT_STORE_OPEN_MS: positiveInteger.default(5_000),
+    GATEWAY_RATE_LIMIT_FALLBACK_MAX_ENTRIES: positiveInteger.default(100_000),
     GATEWAY_CORS_ORIGINS: origins,
     GATEWAY_TRUSTED_PROXIES: trustedProxies,
     LOG_LEVEL: z
@@ -71,6 +74,16 @@ export const gatewayConfigSchema = z
         jwksUrl: env.GATEWAY_JWKS_URL ?? `${env.IDENTITY_URL}/.well-known/jwks.json`,
         issuer: env.JWT_ISSUER,
         audience: env.JWT_AUDIENCE,
+      },
+      rateLimitStore: {
+        circuitBreaker: {
+          failureThreshold: env.GATEWAY_RATE_LIMIT_STORE_FAILURE_THRESHOLD,
+          openDurationMs: env.GATEWAY_RATE_LIMIT_STORE_OPEN_MS,
+        },
+        fallback: {
+          maxEntries: env.GATEWAY_RATE_LIMIT_FALLBACK_MAX_ENTRIES,
+          sweepIntervalMs: MINUTE_MS,
+        },
       },
       forwarding: {
         upstreams,

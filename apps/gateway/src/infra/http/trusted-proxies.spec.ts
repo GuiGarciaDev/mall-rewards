@@ -49,6 +49,11 @@ describe('TrustedProxies', () => {
       expect(proxies.clientIp(`::ffff:${CLIENT}`, '6.6.6.6')).toBe(CLIENT);
     });
 
+    it('NFR-GW06: only unwraps an address that is entirely an IPv4-mapped IPv6 address', () => {
+      expect(proxies.clientIp(EDGE, `1::ffff:${CLIENT}`)).toBe(`1::ffff:${CLIENT}`);
+      expect(proxies.clientIp(EDGE, `${CLIENT}, ::ffff:${CLIENT}x`)).toBe(EDGE);
+    });
+
     it('NFR-GW06: trusts IPv6 proxies by prefix', () => {
       expect(proxies.clientIp('2001:db8:ed9e::1', '2001:db8:1::5')).toBe('2001:db8:1::5');
       expect(proxies.clientIp('2001:db8:1::1', '2001:db8:1::5')).toBe('2001:db8:1::1');
@@ -76,6 +81,7 @@ describe('TrustedProxies', () => {
     it('NFR-GW06: takes X-Forwarded-Proto from a trusted proxy', () => {
       expect(proxies.protocol(EDGE, 'https', 'http')).toBe('https');
       expect(proxies.protocol(EDGE, ['HTTPS'], 'http')).toBe('https');
+      expect(proxies.protocol(EDGE, 'http', 'https')).toBe('http');
     });
 
     it('NFR-GW06: ignores X-Forwarded-Proto from anyone else, or with an unknown value', () => {

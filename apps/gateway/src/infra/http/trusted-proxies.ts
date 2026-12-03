@@ -14,7 +14,7 @@ export class TrustedProxies {
   /** @param proxies addresses or CIDR ranges, IPv4 or IPv6, already validated */
   constructor(proxies: readonly string[]) {
     for (const proxy of proxies) {
-      const [address = '', prefix] = proxy.split('/');
+      const [address, prefix] = proxy.split('/') as [string, string | undefined];
       const family = isIP(address) === 6 ? 'ipv6' : 'ipv4';
       if (prefix === undefined) {
         this.trusted.addAddress(address, family);
@@ -61,8 +61,7 @@ export class TrustedProxies {
   }
 
   private isTrusted(address: string): boolean {
-    const family = isIP(address);
-    return family !== 0 && this.trusted.check(address, family === 6 ? 'ipv6' : 'ipv4');
+    return this.trusted.check(address, isIP(address) === 6 ? 'ipv6' : 'ipv4');
   }
 }
 
@@ -72,8 +71,5 @@ function normalize(address: string): string {
 }
 
 function headerValues(header: string | string[] | undefined): string[] {
-  if (header === undefined) {
-    return [];
-  }
-  return (Array.isArray(header) ? header : [header]).join(',').split(',');
+  return [header ?? ''].flat().join(',').split(',');
 }

@@ -1,6 +1,6 @@
 import { FixedClock } from '@mall/testing';
+import { InMemoryRateLimitCounter } from '../src/infra/memory/in-memory-rate-limit.counter';
 import { rateLimitCounterContract } from './contracts/rate-limit-counter.contract';
-import { InMemoryRateLimitCounter } from './fakes';
 
 rateLimitCounterContract('InMemoryRateLimitCounter', () => {
   const clock = new FixedClock(new Date('2026-12-01T12:00:00.000Z'));

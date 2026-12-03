@@ -31,3 +31,26 @@ describe('gateway config', () => {
     },
   );
 });
+
+describe('rate limit store config', () => {
+  it('NFR-GW07: falls back to memory after 3 store failures, retries after 5 s and holds 100,000 windows', () => {
+    expect(loadGatewayConfig(REQUIRED).rateLimitStore).toEqual({
+      circuitBreaker: { failureThreshold: 3, openDurationMs: 5_000 },
+      fallback: { maxEntries: 100_000, sweepIntervalMs: 60_000 },
+    });
+  });
+
+  it('NFR-GW07: reads the fallback settings from the environment', () => {
+    const config = loadGatewayConfig({
+      ...REQUIRED,
+      GATEWAY_RATE_LIMIT_STORE_FAILURE_THRESHOLD: '2',
+      GATEWAY_RATE_LIMIT_STORE_OPEN_MS: '250',
+      GATEWAY_RATE_LIMIT_FALLBACK_MAX_ENTRIES: '10',
+    });
+
+    expect(config.rateLimitStore).toEqual({
+      circuitBreaker: { failureThreshold: 2, openDurationMs: 250 },
+      fallback: { maxEntries: 10, sweepIntervalMs: 60_000 },
+    });
+  });
+});
