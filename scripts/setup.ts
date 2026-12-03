@@ -1,13 +1,17 @@
 import { spawnSync } from 'node:child_process';
 import { generateKeyPairSync } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
+import { parseEnv } from 'node:util';
 import { missingVariables } from './env-sync';
 
 const root = path.resolve(__dirname, '..');
 const envFile = path.join(root, '.env');
 const exampleFile = path.join(root, '.env.example');
-const identityKeyFile = path.join(root, 'keys/identity/jwt-private.pem');
+// Phase 1 kept the key in a file; reusing it keeps already issued tokens valid.
+const legacyIdentityKeyFile = path.join(root, 'keys/identity/jwt-private.pem');
+const identityKeyVariable = 'IDENTITY_JWT_PRIVATE_KEY';
+const INFRASTRUCTURE_SERVICES = ['postgres', 'mongo', 'redis', 'rabbitmq'];
 
 function syncEnvFile(): void {
   const example = readFileSync(exampleFile, 'utf8');
@@ -26,17 +30,20 @@ function syncEnvFile(): void {
 }
 
 function generateIdentityKey(): void {
-  if (existsSync(identityKeyFile)) {
+  const current = readFileSync(envFile, 'utf8');
+  if (parseEnv(current)[identityKeyVariable]) {
     return;
   }
-  const { privateKey } = generateKeyPairSync('rsa', {
-    modulusLength: 3072,
-    privateKeyEncoding: { type: 'pkcs8', format: 'pem' },
-    publicKeyEncoding: { type: 'spki', format: 'pem' },
-  });
-  mkdirSync(path.dirname(identityKeyFile), { recursive: true });
-  writeFileSync(identityKeyFile, privateKey, { mode: 0o600 });
-  process.stdout.write(`generated the identity JWT signing key at ${identityKeyFile}\n`);
+  const privateKey = existsSync(legacyIdentityKeyFile)
+    ? readFileSync(legacyIdentityKeyFile, 'utf8')
+    : generateKeyPairSync('rsa', {
+        modulusLength: 3072,
+        privateKeyEncoding: { type: 'pkcs8', format: 'pem' },
+        publicKeyEncoding: { type: 'spki', format: 'pem' },
+      }).privateKey;
+  const encoded = Buffer.from(privateKey).toString('base64');
+  writeFileSync(envFile, `${current.trimEnd()}\n\n${identityKeyVariable}=${encoded}\n`);
+  process.stdout.write(`stored the identity JWT signing key in .env (${identityKeyVariable})\n`);
 }
 
 function run(description: string, command: string, args: string[]): void {
@@ -53,7 +60,13 @@ function run(description: string, command: string, args: string[]): void {
 
 syncEnvFile();
 generateIdentityKey();
-run('start the infrastructure with docker', 'docker', ['compose', 'up', '--detach', '--wait']);
+run('start the infrastructure with docker', 'docker', [
+  'compose',
+  'up',
+  '--detach',
+  '--wait',
+  ...INFRASTRUCTURE_SERVICES,
+]);
 // npm sets npm_execpath; running its CLI through node avoids spawning npm.cmd through a shell.
 const npm = process.env['npm_execpath'];
 if (npm === undefined) {
@@ -62,5 +75,17 @@ if (npm === undefined) {
 }
 run('apply the identity migrations', process.execPath, [npm, 'run', 'identity:migrate']);
 run('seed the identity admin', process.execPath, [npm, 'run', 'identity:seed']);
+run('build and start the services with docker', 'docker', [
+  'compose',
+  'up',
+  '--detach',
+  '--wait',
+  '--build',
+  'identity',
+  'gateway',
+]);
 
-process.stdout.write('infrastructure is up and healthy\n');
+const gatewayPort = parseEnv(readFileSync(envFile, 'utf8'))['GATEWAY_PUBLISHED_PORT'];
+process.stdout.write(
+  `infrastructure and services are up; gateway at http://127.0.0.1:${String(gatewayPort)}\n`,
+);

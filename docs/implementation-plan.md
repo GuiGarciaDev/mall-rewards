@@ -147,6 +147,91 @@ High coverage proves nothing on its own: a test without a relevant assertion cov
 
 ---
 
+## Security hardening plan
+
+The project runs only locally, but it is built as if it were going to be deployed. The token review at the end of Phase 2 found these risks; each one has an owner phase below.
+
+| #   | Risk                                                                                                       | Action                                                                                                                               | Phase    | IDs                    |
+| --- | ---------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ | -------- | ---------------------- |
+| 1   | Behind a proxy every client shares one IP, so one attacker exhausts the login limit for everybody          | Trust `X-Forwarded-For` only from configured proxies                                                                                 | 2A       | NFR-GW06               |
+| 2   | No TLS anywhere; every port of the infrastructure is published; migrations run from the host               | Nginx edge proxy with TLS and a coarse per-IP limit, segmented networks, migration jobs, infrastructure ports only in a dev override | 2A       | NFR-G28–30, GW03, GW09 |
+| 3   | Without Redis the rate limit disappears, and a Redis that hangs adds 500 ms to every request               | Per-instance in-memory fallback limiter behind a circuit breaker                                                                     | 2A       | NFR-GW07               |
+| 3b  | Sessions and rate limit counters share one Redis, so a flood of rate limit keys can evict sessions         | One Redis per service: the gateway's is bounded and evicts by TTL, Identity's never evicts                                           | 2A       | NFR-G31                |
+| 4   | One audience for every service                                                                             | Kept on purpose, with the condition that would change it recorded                                                                    | 2A (ADR) | —                      |
+| 5   | Whoever reads `.env` can mint tokens, and the key cannot be rotated                                        | Key rotation with active and retired keys in the JWKS, rotation script, runbook for rotation and compromise                          | 2B       | NFR-ID06               |
+| 6   | A stolen refresh token keeps a session alive while the real user stays away                                | Absolute session lifetime; the user lists and revokes sessions                                                                       | 2B       | NFR-ID07, FR-ID14      |
+| 7   | An access token stays valid for up to 15 minutes after logout, reuse detection or logout from all sessions | `sid` claim; Identity publishes revocations; the gateway keeps a denylist fed by those events                                        | 4        | FR-ID15, NFR-GW08      |
+| 8   | The FR-ID11 lockout lets anyone lock a victim out by failing five logins on purpose                        | Progressive delay per account instead of a lockout (candidate, not yet a requirement)                                                | 2B       | FR-ID11 (revision)     |
+
+---
+
+## Phase 2A — Edge and network hardening
+
+**Scope:** NFR-GW06, NFR-GW07, NFR-GW09 · NFR-G28–31 · NFR-GW03 reworded: no application service publishes a port, only the edge proxy does.
+
+**Deliverables**
+
+- **Edge proxy** (Nginx) in compose: TLS termination, HTTP → HTTPS redirect, HSTS, `X-Forwarded-For` set with `$proxy_add_x_forwarded_for`, the only container with published ports (`127.0.0.1:8443` and `127.0.0.1:8080` for the redirect).
+- **Local certificate authority:** `npm run setup` generates, once, a local CA and a server certificate signed by it for `localhost` and `127.0.0.1` (openssl or mkcert), under `keys/edge/` (not versioned). Nginx mounts the server certificate and key; the CA certificate `keys/edge/ca.crt` is what `curl --cacert` and the E2E tests trust. No test disables certificate verification (`rejectUnauthorized: false`).
+- **Coarse edge limit:** Nginx `limit_req` per client IP in a fixed-size shared memory zone (no Redis), answering 429 above a generous rate. It only absorbs floods before they reach the gateway; it does not replace NFR-GW01, because the edge cannot read the JWT (no per-user limit) and each Nginx instance counts on its own.
+- **One Redis per service:** `redis-gateway` (rate limit counters) runs with `maxmemory` and `maxmemory-policy volatile-ttl`, so under pressure it evicts the counters closest to expiring; `redis-identity` (refresh token families) runs with `noeviction`, so it rejects writes instead of dropping a session. A flood that fills the rate limit can never evict a session.
+- **Trusted proxies** (`GATEWAY_TRUSTED_PROXIES`, CIDR list): the client IP is the rightmost address of `X-Forwarded-For` that is not a trusted proxy; with no trusted proxy configured the socket address is used, as today. The edge network gets a fixed subnet so it can be trusted.
+- **Networks:** `edge` (edge proxy, gateway) and `backend` (gateway, services, PostgreSQL, Mongo, the Redis instances, RabbitMQ). The edge proxy cannot reach a service or a database directly.
+- **Migration jobs:** a `migrate` target in each Dockerfile that has migrations, run as a one-off compose service; the service `depends_on` it with `service_completed_successfully`. The admin seed runs the same way.
+- **Development override:** `docker-compose.dev.yml` publishes the infrastructure ports on `127.0.0.1` for host-run services, Testcontainers-free debugging and the Phase 1 E2E; `npm run infra:up` uses it, `npm run setup` does not.
+- **Fallback limiter:** an in-memory counter implementing `RateLimitCounter` (the same contract suite as the Redis one), used while a circuit breaker around Redis is open. The breaker reuses `CircuitBreaker` from the gateway domain. Its memory is bounded:
+  - each entry expires with its window, and a periodic sweep removes expired windows (expiring at the end of the window loses nothing: the rule is per window);
+  - a maximum number of entries; when it is reached, the oldest entry is dropped, so a flood of distinct addresses costs at most a few extra attempts, never the process;
+  - IPv6 clients are keyed by their `/64` prefix, since one client usually holds the whole prefix.
+- **ADR:** Nginx edge proxy, local CA and networks; edge limit vs gateway limit; one Redis per service; trusted proxies; single audience (risk 4: one first-party client and authorization by role make per-service audiences pure overhead; revisit when a third-party client or a per-service scope appears).
+
+**Tests**
+
+- Unit: client IP resolution at the boundaries (no header; header with only trusted hops; spoofed leftmost entries; IPv4-mapped IPv6 `::ffff:` addresses; malformed entries ignored).
+- Integration:
+  - from a trusted proxy, two clients with different `X-Forwarded-For` get separate login buckets; from an untrusted address, the same header is ignored and both share the socket IP's bucket;
+  - Redis stopped: the 11th login on one instance still gets 429; Redis hanging (container paused): requests answer within 100 ms once the breaker opens, instead of waiting 500 ms each; Redis back: the shared count is used again;
+  - fallback counter passes the rate limit counter contract; expired windows are swept; at the entry cap the oldest entry is dropped and the count of the newest is kept; two addresses of the same IPv6 `/64` share a bucket and addresses of different `/64`s do not.
+- E2E:
+  - HTTPS through the edge proxy with the CA from `keys/edge/ca.crt`; plain HTTP answers a redirect; HSTS present; the gateway receives the client address in `X-Forwarded-For`;
+  - a burst above the edge rate gets 429 from Nginx while the gateway's counters in Redis stay below the requests sent (the excess never reached it);
+  - NFR-G31: `CONFIG GET maxmemory-policy` reads `volatile-ttl` on `redis-gateway` and `noeviction` on `redis-identity`; after filling `redis-gateway` to its `maxmemory` with rate limit keys, a session created before still refreshes;
+  - `docker inspect`: only the edge proxy has host port bindings; the gateway is on both networks, every other service only on `backend`;
+  - from the edge proxy container, the identity service and PostgreSQL do not resolve or do not connect;
+  - the migration job exits 0 and identity starts only after it.
+
+**Parallelism:** independent of Phase 2B and Phase 3.
+
+---
+
+## Phase 2B — Sessions and signing keys
+
+**Scope:** NFR-ID06, NFR-ID07, FR-ID14.
+
+**Deliverables**
+
+- **Key rotation:** Identity signs with the active key and publishes it with the retired keys (`IDENTITY_JWT_RETIRED_PUBLIC_KEYS`, a JWKS in base64). `npm run identity:rotate-key` moves the active key to the retired set and generates a new one; a retired key is dropped once access token TTL + JWKS cache time have passed.
+- **Runbooks:** `docs/runbooks/signing-key-rotation.md` (planned rotation) and `docs/runbooks/signing-key-compromise.md` (rotate without keeping the old key, revoke every session, expected impact: every user signs in again).
+- **Absolute session lifetime:** each family records when the session started; a refresh after 30 days fails even if the last refresh token is still valid, and the Redis TTL never goes past that limit.
+- **Sessions API:** `GET /auth/sessions` (id, created at, last used at, user agent, current session flag) and `DELETE /auth/sessions/{id}`, only for the caller's own sessions. Session metadata lives in the family hash and expires with it.
+- **ADR:** rotation procedure and why refresh token binding (DPoP) was not adopted: it needs client-side key management that no client of this project has.
+
+**Candidate (not yet in scope):** per-account login throttling against distributed brute force (risk 8). The FR-ID11 lockout stops a botnet that rotates IPs, but it also lets anyone lock a victim out by failing five logins on purpose. The candidate replaces the lockout with a progressive delay per account (each consecutive failure doubles the wait before the next attempt is evaluated, up to a cap), never blocking the account. If adopted, FR-ID11 is revised and the tests cover the delay at each step, the cap, the reset after a success, and that a correct password still works after the wait.
+
+**Tests**
+
+- Unit: absolute lifetime at the boundary (30 days − 1 ms vs 30 days); the refresh TTL is the smaller of 7 days and the time left in the session.
+- Integration:
+  - a token signed before the rotation is still accepted by `libs/auth` after it, and rejected once its key is retired;
+  - the gateway accepts a token with the new `kid` without a restart (jose refetches the JWKS on an unknown `kid`);
+  - user A cannot list or revoke a session of user B (404, and B's session still works);
+  - a revoked session's refresh token is rejected; the other sessions of the user keep working.
+- E2E: rotate the key on the running stack, restart Identity, and both the old and the new token work through the gateway.
+
+**Parallelism:** independent of Phase 2A and Phase 3.
+
+---
+
 ## Phase 3 — Purchases domain + Fake SEFAZ
 
 **Precondition:** D1 decided.
@@ -172,7 +257,7 @@ High coverage proves nothing on its own: a test without a relevant assertion cov
 
 ## Phase 4 — Messaging + full Purchases + UserRegistered
 
-**Scope:** FR-PU01–04, FR-PU08–12, FR-PU14–15, FR-ID12 · NFR-G03, G07–G09 · NFR-PU03–06.
+**Scope:** FR-PU01–04, FR-PU08–12, FR-PU14–15, FR-ID12, FR-ID15 · NFR-G03, G07–G09 · NFR-PU03–06 · NFR-GW08.
 
 **Libraries created here**
 
@@ -187,7 +272,9 @@ High coverage proves nothing on its own: a test without a relevant assertion cov
 - Admin review queue, DLQ reprocessing, listing and detail of the customer's own purchases.
 - Events through the outbox.
 
-**Identity:** `UserRegistered` through the outbox in the same transaction as the registration.
+**Identity:** `UserRegistered` through the outbox in the same transaction as the registration. Access tokens carry `sid` (the session family id); logout, reuse detection and session revocation publish `SessionRevoked`, logout from all sessions publishes `AllSessionsRevoked` (with the revocation time).
+
+**Gateway:** consumes both events into its own Redis denylist: `sid` entries and a per-user "revoked before" time, each with a TTL equal to the access token TTL, since older tokens have expired anyway. A token whose `sid` is denied, or whose `iat` is before the user's revocation time, gets 401. The gateway never reads Identity's Redis keys (NFR-G02). If the denylist cannot be read, the gateway accepts the token: the exposure is bounded by the 15-minute TTL, as before this phase.
 
 **Tests**
 
@@ -205,6 +292,7 @@ High coverage proves nothing on its own: a test without a relevant assertion cov
 - FR-PU08b (`FixedClock` injected into the module): not found + issued < 24h ago → `VALIDATION_DELAYED`; invoice registered in the fake via `/_admin/invoices` → `APPROVED` on the next cycle; with the clock moved past 24h and the invoice still missing → `REJECTED`.
 - Authorization: customer on an admin route → 403; another customer's purchase → 404.
 - E2E through the gateway: register → login → submit → `eventually` `APPROVED`.
+- NFR-GW08: logout → `eventually` (5 s) the same access token gets 401 at the gateway; logout from all sessions → every token issued before it gets 401, a login made afterwards works; a duplicated or out-of-order revocation event changes nothing.
 
 **Milestone:** release `v0.1.0` on `main`.
 

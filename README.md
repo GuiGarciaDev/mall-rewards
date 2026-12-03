@@ -25,9 +25,9 @@ Prerequisites: Node.js 26, npm 11 and Docker.
 
 ```bash
 npm install
-npm run setup           # infrastructure, signing key, migrations and the admin user
+npm run setup           # infrastructure, signing key, migrations, admin user, identity and gateway containers
 npm test
-npm run build && npm run identity:start   # Identity on http://localhost:3001 (OpenAPI at /docs)
+curl http://127.0.0.1:8080/.well-known/jwks.json   # everything goes through the gateway
 ```
 
 ## Documentation
@@ -38,3 +38,4 @@ npm run build && npm run identity:start   # Identity on http://localhost:3001 (O
 - Phase reports:
   - [Phase 00 — Foundation](docs/phases/phase-00-foundation/README.md)
   - [Phase 01 — Identity and cross-cutting libraries](docs/phases/phase-01-identity/README.md)
+  - [Phase 02 — Gateway](docs/phases/phase-02-gateway/README.md)

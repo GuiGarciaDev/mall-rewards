@@ -2,6 +2,8 @@ generator client {
   provider     = "prisma-client"
   output       = "../src/infra/prisma/generated"
   moduleFormat = "cjs"
+  // Inferred from the tsconfig.json found at generation time otherwise, which the image build lacks.
+  importFileExtension = "js"
 }
 
 datasource db {

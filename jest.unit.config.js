@@ -23,5 +23,7 @@ module.exports = createJestConfig('unit', {
     global: { branches: 80, functions: 80, lines: 80, statements: 80 },
     './apps/identity/src/domain/': { branches: 90, functions: 90, lines: 90, statements: 90 },
     './apps/identity/src/application/': { branches: 90, functions: 90, lines: 90, statements: 90 },
+    './apps/gateway/src/domain/': { branches: 90, functions: 90, lines: 90, statements: 90 },
+    './apps/gateway/src/application/': { branches: 90, functions: 90, lines: 90, statements: 90 },
   },
 });

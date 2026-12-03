@@ -21,6 +21,9 @@
     },
     {
       "path": "apps/identity/tsconfig.build.json"
+    },
+    {
+      "path": "apps/gateway/tsconfig.build.json"
     }
   ]
 }

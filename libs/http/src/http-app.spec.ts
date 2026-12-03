@@ -17,6 +17,7 @@ import { Type } from 'class-transformer';
 import { IsEmail, IsString, MinLength, ValidateNested } from 'class-validator';
 import request from 'supertest';
 import { configureHttpApp, setupOpenApi } from './configure-http-app';
+import { ProblemException } from './problem-exception';
 
 class AddressDto {
   @ApiProperty()
@@ -58,6 +59,18 @@ class SampleController {
   @Get('unavailable')
   unavailable(): never {
     throw new ServiceUnavailableException('database host db-internal:5432 is down');
+  }
+
+  @Get('upstream-down')
+  upstreamDown(): never {
+    throw new ProblemException(503, 'The purchases service is unavailable.', {
+      headers: { 'Retry-After': '30' },
+    });
+  }
+
+  @Get('too-many')
+  tooMany(): never {
+    throw new ProblemException(429, 'Too many requests.', { headers: { 'Retry-After': '7' } });
   }
 
   @Get('crash')
@@ -196,6 +209,45 @@ describe('configureHttpApp', () => {
     expect(response.status).toBe(503);
     expect(response.body.detail).toBe('An unexpected error occurred.');
     expect(JSON.stringify(response.body)).not.toContain('db-internal');
+  });
+
+  it('NFR-G20: shows the detail and headers of a problem exception, even for a 5xx status', async () => {
+    const response = await request(app.getHttpServer()).get('/samples/upstream-down');
+
+    expect(response.status).toBe(503);
+    expect(response.headers['retry-after']).toBe('30');
+    expect(response.headers['content-type']).toMatch(/^application\/problem\+json/);
+    expect(response.body).toEqual({
+      type: 'about:blank',
+      title: 'Service Unavailable',
+      status: 503,
+      detail: 'The purchases service is unavailable.',
+      instance: '/samples/upstream-down',
+      correlationId: '00000000-0000-4000-8000-000000000001',
+    });
+    expect(destination.records()).toContainEqual(
+      expect.objectContaining({
+        level: 'warn',
+        message: 'request rejected',
+        status: 503,
+        path: '/samples/upstream-down',
+      }),
+    );
+    expect(destination.records().filter((record) => record['level'] === 'error')).toEqual([]);
+  });
+
+  it('NFR-G20: renders a 4xx problem exception with its headers and without a warning', async () => {
+    const response = await request(app.getHttpServer()).get('/samples/too-many');
+
+    expect(response.status).toBe(429);
+    expect(response.headers['retry-after']).toBe('7');
+    expect(response.body).toMatchObject({
+      title: 'Too Many Requests',
+      detail: 'Too many requests.',
+    });
+    expect(
+      destination.records().filter((record) => record['message'] === 'request rejected'),
+    ).toEqual([]);
   });
 
   it('NFR-G20: does not log client errors as failures', async () => {

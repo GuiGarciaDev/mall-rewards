@@ -4,12 +4,20 @@ import { z } from 'zod';
 const port = z.coerce.number().int().min(1).max(65_535);
 const positiveInteger = z.coerce.number().int().positive();
 
+// Base64 keeps the multi-line PEM on a single line of .env and of the container environment.
+const base64Pem = z
+  .base64()
+  .transform((value) => Buffer.from(value, 'base64').toString('utf8'))
+  .refine((pem) => /^-----BEGIN [A-Z ]*PRIVATE KEY-----/.test(pem), {
+    error: 'must be a base64-encoded PEM private key',
+  });
+
 export const identityConfigSchema = z
   .object({
     IDENTITY_PORT: port.default(3001),
     IDENTITY_DATABASE_URL: z.url({ protocol: /^postgres(ql)?$/ }),
     REDIS_URL: z.url({ protocol: /^rediss?$/ }),
-    IDENTITY_JWT_PRIVATE_KEY_PATH: z.string().min(1),
+    IDENTITY_JWT_PRIVATE_KEY: base64Pem,
     JWT_ISSUER: z.string().min(1).default('mall-rewards-identity'),
     JWT_AUDIENCE: z.string().min(1).default('mall-rewards'),
     ACCESS_TOKEN_TTL_SECONDS: positiveInteger.default(15 * 60),
@@ -24,7 +32,7 @@ export const identityConfigSchema = z
     redisUrl: env.REDIS_URL,
     logLevel: env.LOG_LEVEL,
     jwt: {
-      privateKeyPath: env.IDENTITY_JWT_PRIVATE_KEY_PATH,
+      privateKeyPem: env.IDENTITY_JWT_PRIVATE_KEY,
       issuer: env.JWT_ISSUER,
       audience: env.JWT_AUDIENCE,
       accessTokenTtlSeconds: env.ACCESS_TOKEN_TTL_SECONDS,

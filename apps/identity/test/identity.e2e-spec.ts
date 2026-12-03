@@ -1,7 +1,7 @@
 import type { INestApplication } from '@nestjs/common';
 import { createLogger } from '@mall/logger';
 import { createRemoteJWKSet, jwtVerify } from 'jose';
-import { randomInt, randomUUID } from 'node:crypto';
+import { createPublicKey, randomInt, randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import type { AddressInfo } from 'node:net';
 import path from 'node:path';
@@ -35,10 +35,7 @@ describe('identity against the npm run setup stack', () => {
   let baseUrl: string;
 
   beforeAll(async () => {
-    const config = loadIdentityConfig({
-      ...env,
-      IDENTITY_JWT_PRIVATE_KEY_PATH: path.resolve(root, required('IDENTITY_JWT_PRIVATE_KEY_PATH')),
-    });
+    const config = loadIdentityConfig(env);
     app = await createIdentityApp(config, {
       logger: createLogger({ service: 'identity', level: 'silent' }),
     });
@@ -104,8 +101,8 @@ describe('identity against the npm run setup stack', () => {
     expect(keys).toHaveLength(1);
     expect(keys[0]?.kty).toBe('RSA');
     expect(keys[0]?.kid).toMatch(/^[A-Za-z0-9_-]{43}$/);
-    expect(
-      readFileSync(path.resolve(root, required('IDENTITY_JWT_PRIVATE_KEY_PATH')), 'utf8'),
-    ).toMatch(/^-----BEGIN PRIVATE KEY-----/);
+    const pem = Buffer.from(required('IDENTITY_JWT_PRIVATE_KEY'), 'base64').toString('utf8');
+    expect(pem).toMatch(/^-----BEGIN PRIVATE KEY-----/);
+    expect(createPublicKey(pem).asymmetricKeyDetails?.modulusLength).toBe(3072);
   });
 });

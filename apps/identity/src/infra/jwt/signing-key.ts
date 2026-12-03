@@ -1,16 +1,11 @@
 import { ACCESS_TOKEN_ALGORITHM } from '@mall/auth';
 import { calculateJwkThumbprint, exportJWK, importPKCS8, type JSONWebKeySet, type JWK } from 'jose';
 import { createPrivateKey, createPublicKey } from 'node:crypto';
-import { readFile } from 'node:fs/promises';
 
 export interface SigningKey {
   kid: string;
   privateKey: CryptoKey;
   publicJwk: JWK;
-}
-
-export async function loadSigningKey(privateKeyPath: string): Promise<SigningKey> {
-  return signingKeyFromPem(await readFile(privateKeyPath, 'utf8'));
 }
 
 export async function signingKeyFromPem(privateKeyPem: string): Promise<SigningKey> {
