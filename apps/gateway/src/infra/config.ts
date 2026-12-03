@@ -31,7 +31,7 @@ const MINUTE_MS = 60_000;
 export const gatewayConfigSchema = z
   .object({
     GATEWAY_PORT: port.default(3000),
-    REDIS_URL: z.url({ protocol: /^rediss?$/ }),
+    GATEWAY_REDIS_URL: z.url({ protocol: /^rediss?$/ }),
     IDENTITY_URL: serviceUrl,
     PURCHASES_URL: optionalServiceUrl,
     WALLET_URL: optionalServiceUrl,
@@ -63,7 +63,7 @@ export const gatewayConfigSchema = z
     }
     return {
       port: env.GATEWAY_PORT,
-      redisUrl: env.REDIS_URL,
+      redisUrl: env.GATEWAY_REDIS_URL,
       logLevel: env.LOG_LEVEL,
       corsOrigins: env.GATEWAY_CORS_ORIGINS,
       trustedProxies: env.GATEWAY_TRUSTED_PROXIES,

@@ -63,20 +63,22 @@ describe('local infrastructure started by npm run setup', () => {
     }
   });
 
-  it('NFR-G25: requires the configured password for Redis', async () => {
-    expect(await rawRedisReply('PING')).toMatch(/^-NOAUTH/);
+  it.each([
+    ['identity', 6379, 'IDENTITY_REDIS_PASSWORD'],
+    ['gateway', 6380, 'GATEWAY_REDIS_PASSWORD'],
+  ])(
+    'NFR-G25 NFR-G31: the %s Redis requires its own password',
+    async (_service, port, variable) => {
+      expect(await rawRedisReply(port, 'PING')).toMatch(/^-NOAUTH/);
 
-    const authenticated = new Redis({
-      host: '127.0.0.1',
-      port: 6379,
-      password: required('REDIS_PASSWORD'),
-    });
-    try {
-      expect(await authenticated.ping()).toBe('PONG');
-    } finally {
-      authenticated.disconnect();
-    }
-  });
+      const authenticated = new Redis({ host: '127.0.0.1', port, password: required(variable) });
+      try {
+        expect(await authenticated.ping()).toBe('PONG');
+      } finally {
+        authenticated.disconnect();
+      }
+    },
+  );
 
   it('NFR-G25: accepts RabbitMQ connections only with the configured credentials', async () => {
     const url = `amqp://${required('RABBITMQ_USER')}:${required('RABBITMQ_PASSWORD')}@127.0.0.1:5672`;
@@ -89,9 +91,9 @@ describe('local infrastructure started by npm run setup', () => {
   });
 });
 
-function rawRedisReply(command: string): Promise<string> {
+function rawRedisReply(port: number, command: string): Promise<string> {
   return new Promise((resolve, reject) => {
-    const socket = createConnection({ host: '127.0.0.1', port: 6379 }, () => {
+    const socket = createConnection({ host: '127.0.0.1', port }, () => {
       socket.write(`${command}
 `);
     });

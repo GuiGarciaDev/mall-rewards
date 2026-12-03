@@ -94,7 +94,7 @@ export function testSigningKey(): Promise<SigningKey> {
 export function testConfig(databaseUrl: string, redisUrl: string): IdentityConfig {
   return loadIdentityConfig({
     IDENTITY_DATABASE_URL: databaseUrl,
-    REDIS_URL: redisUrl,
+    IDENTITY_REDIS_URL: redisUrl,
     IDENTITY_JWT_PRIVATE_KEY: Buffer.from(
       '-----BEGIN PRIVATE KEY-----\nunused, the key is injected\n-----END PRIVATE KEY-----\n',
     ).toString('base64'),

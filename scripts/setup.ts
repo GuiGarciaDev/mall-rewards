@@ -11,7 +11,13 @@ const exampleFile = path.join(root, '.env.example');
 // Phase 1 kept the key in a file; reusing it keeps already issued tokens valid.
 const legacyIdentityKeyFile = path.join(root, 'keys/identity/jwt-private.pem');
 const identityKeyVariable = 'IDENTITY_JWT_PRIVATE_KEY';
-const INFRASTRUCTURE_SERVICES = ['postgres', 'mongo', 'redis', 'rabbitmq'];
+const INFRASTRUCTURE_SERVICES = [
+  'postgres',
+  'mongo',
+  'redis-identity',
+  'redis-gateway',
+  'rabbitmq',
+];
 
 function syncEnvFile(): void {
   const example = readFileSync(exampleFile, 'utf8');

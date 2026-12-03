@@ -30,7 +30,7 @@ describe('gateway against real upstreams and Redis', () => {
 
   function env(overrides: Record<string, string> = {}): Record<string, string> {
     return {
-      REDIS_URL: redisUrl,
+      GATEWAY_REDIS_URL: redisUrl,
       IDENTITY_URL: identity.url,
       PURCHASES_URL: purchases.url,
       GATEWAY_UPSTREAM_TIMEOUT_MS: '500',

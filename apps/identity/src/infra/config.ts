@@ -16,7 +16,7 @@ export const identityConfigSchema = z
   .object({
     IDENTITY_PORT: port.default(3001),
     IDENTITY_DATABASE_URL: z.url({ protocol: /^postgres(ql)?$/ }),
-    REDIS_URL: z.url({ protocol: /^rediss?$/ }),
+    IDENTITY_REDIS_URL: z.url({ protocol: /^rediss?$/ }),
     IDENTITY_JWT_PRIVATE_KEY: base64Pem,
     JWT_ISSUER: z.string().min(1).default('mall-rewards-identity'),
     JWT_AUDIENCE: z.string().min(1).default('mall-rewards'),
@@ -29,7 +29,7 @@ export const identityConfigSchema = z
   .transform((env) => ({
     port: env.IDENTITY_PORT,
     databaseUrl: env.IDENTITY_DATABASE_URL,
-    redisUrl: env.REDIS_URL,
+    redisUrl: env.IDENTITY_REDIS_URL,
     logLevel: env.LOG_LEVEL,
     jwt: {
       privateKeyPem: env.IDENTITY_JWT_PRIVATE_KEY,

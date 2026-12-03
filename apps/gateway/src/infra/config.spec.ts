@@ -1,7 +1,7 @@
 import { loadGatewayConfig } from './config';
 
 const REQUIRED = {
-  REDIS_URL: 'redis://localhost:6379',
+  GATEWAY_REDIS_URL: 'redis://localhost:6379',
   IDENTITY_URL: 'http://identity:3001',
 };
 
