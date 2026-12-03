@@ -13,6 +13,7 @@ import type { Redis } from 'ioredis';
 import { ForwardRequest } from '../application/forward-request';
 import type { GatewayConfig } from './config';
 import { ProxyController } from './http/proxy.controller';
+import { TrustedProxies } from './http/trusted-proxies';
 import { RedisRateLimitCounter } from './redis/redis-rate-limit.counter';
 import { NodeHttpUpstreamClient } from './upstream/node-http-upstream.client';
 
@@ -71,6 +72,7 @@ export class GatewayModule {
       providers: [
         { provide: INFRASTRUCTURE, useValue: infrastructure },
         ConnectionCloser,
+        { provide: TrustedProxies, useValue: new TrustedProxies(config.trustedProxies) },
         {
           provide: ForwardRequest,
           useValue: new ForwardRequest(

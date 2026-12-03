@@ -10,16 +10,21 @@ const optionalServiceUrl = z.preprocess(
   (value) => (value === '' ? undefined : value),
   serviceUrl.optional(),
 );
-const origins = z
+const commaSeparated = z
   .string()
   .default('')
   .transform((value) =>
     value
       .split(',')
-      .map((origin) => origin.trim())
-      .filter((origin) => origin !== ''),
-  )
-  .pipe(z.array(z.url({ protocol: /^https?$/ }).refine((url) => new URL(url).origin === url)));
+      .map((item) => item.trim())
+      .filter((item) => item !== ''),
+  );
+const origins = commaSeparated.pipe(
+  z.array(z.url({ protocol: /^https?$/ }).refine((url) => new URL(url).origin === url)),
+);
+const trustedProxies = commaSeparated.pipe(
+  z.array(z.union([z.ipv4(), z.ipv6(), z.cidrv4(), z.cidrv6()])),
+);
 
 const MINUTE_MS = 60_000;
 
@@ -40,6 +45,7 @@ export const gatewayConfigSchema = z
     GATEWAY_RATE_LIMIT_PER_MINUTE: positiveInteger.default(100),
     GATEWAY_LOGIN_RATE_LIMIT_PER_MINUTE: positiveInteger.default(10),
     GATEWAY_CORS_ORIGINS: origins,
+    GATEWAY_TRUSTED_PROXIES: trustedProxies,
     LOG_LEVEL: z
       .enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent'])
       .default('info'),
@@ -60,6 +66,7 @@ export const gatewayConfigSchema = z
       redisUrl: env.REDIS_URL,
       logLevel: env.LOG_LEVEL,
       corsOrigins: env.GATEWAY_CORS_ORIGINS,
+      trustedProxies: env.GATEWAY_TRUSTED_PROXIES,
       jwt: {
         jwksUrl: env.GATEWAY_JWKS_URL ?? `${env.IDENTITY_URL}/.well-known/jwks.json`,
         issuer: env.JWT_ISSUER,

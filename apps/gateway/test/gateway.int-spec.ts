@@ -52,10 +52,10 @@ describe('gateway against real upstreams and Redis', () => {
     return started.url;
   }
 
-  const login = (url: string) =>
+  const login = (url: string, headers: Record<string, string> = {}) =>
     fetch(`${url}/api/auth/login`, {
       method: 'POST',
-      headers: { 'content-type': 'application/json' },
+      headers: { 'content-type': 'application/json', ...headers },
       body: '{"email":"ana@example.com","password":"wrong"}',
     });
 
@@ -369,6 +369,50 @@ describe('gateway against real upstreams and Redis', () => {
       expect(statuses.filter((code) => code === 200)).toHaveLength(100);
       expect(statuses.filter((code) => code === 429)).toHaveLength(1);
       expect((await me(other)).status).toBe(200);
+    });
+
+    it('NFR-GW06: behind a trusted proxy, each forwarded client gets its own login bucket', async () => {
+      const url = await extraGateway({ GATEWAY_TRUSTED_PROXIES: '127.0.0.1' });
+      const from = (client: string) => ({ 'x-forwarded-for': `6.6.6.6, ${client}` });
+
+      const first = [];
+      for (let i = 0; i < 11; i += 1) {
+        first.push((await login(url, from('203.0.113.1'))).status);
+      }
+      const other = await login(url, from('203.0.113.2'));
+
+      expect(first).toEqual([...Array.from({ length: 10 }, () => 200), 429]);
+      expect(other.status).toBe(200);
+      expect(identity.received.map((request) => request.headers['x-forwarded-for'])).toEqual([
+        ...Array.from({ length: 10 }, () => '203.0.113.1'),
+        '203.0.113.2',
+      ]);
+      expect(await redis.get('gateway:rate-limit:login:ip:203.0.113.1')).toBe('11');
+      expect(await redis.get('gateway:rate-limit:login:ip:127.0.0.1')).toBeNull();
+    });
+
+    it('NFR-GW06: from an untrusted address the header is ignored and every client shares the socket bucket', async () => {
+      const statuses = [];
+      for (let i = 0; i < 11; i += 1) {
+        statuses.push(
+          (await login(gateway.url, { 'x-forwarded-for': `203.0.113.${String(i)}` })).status,
+        );
+      }
+
+      expect(statuses).toEqual([...Array.from({ length: 10 }, () => 200), 429]);
+      expect(await redis.get('gateway:rate-limit:login:ip:127.0.0.1')).toBe('11');
+    });
+
+    it('NFR-GW06: passes on the protocol a trusted proxy reports, and not one a client claims', async () => {
+      const url = await extraGateway({ GATEWAY_TRUSTED_PROXIES: '127.0.0.1' });
+
+      await login(url, { 'x-forwarded-proto': 'https' });
+      await login(gateway.url, { 'x-forwarded-proto': 'https' });
+
+      expect(identity.received.map((request) => request.headers['x-forwarded-proto'])).toEqual([
+        'https',
+        'http',
+      ]);
     });
 
     it('NFR-GW01 NFR-G18: keeps serving, without limits and still ready, while Redis is unavailable', async () => {
