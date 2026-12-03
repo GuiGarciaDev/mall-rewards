@@ -28,6 +28,17 @@ RUN rm libs/testing/package.json apps/gateway/package.json \
   && npm pkg delete devDependencies \
   && npm install --omit=dev --legacy-peer-deps --ignore-scripts --no-audit --no-fund
 
+# One-off job that applies the migrations and exits (NFR-G30): the Prisma CLI, at the version of
+# package-lock.json, and the migrations, nothing else. Its install scripts fetch the schema engine.
+FROM node:26-alpine AS migrate
+WORKDIR /app
+COPY --from=manifests /repo/package-lock.json /tmp/package-lock.json
+RUN version="$(node -p "require('/tmp/package-lock.json').packages['node_modules/prisma'].version")"   && echo '{"private":true}' > package.json   && npm install --no-save --no-package-lock --no-audit --no-fund "prisma@${version}"   && rm /tmp/package-lock.json
+COPY apps/identity/prisma.config.ts apps/identity/
+COPY apps/identity/prisma apps/identity/prisma
+USER node
+CMD ["node", "node_modules/prisma/build/index.js", "migrate", "deploy", "--config", "apps/identity/prisma.config.ts"]
+
 FROM node:26-alpine
 ENV NODE_ENV=production IDENTITY_PORT=3001
 WORKDIR /app

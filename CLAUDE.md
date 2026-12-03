@@ -33,9 +33,9 @@ Follow the "Testing strategy against false positives" section of the plan. In sh
 ## Commands
 
 - Always run tests through the scripts (`npm run test:unit`, `test:int`, `test:e2e`), never with `npx jest` directly: the scripts pass `--experimental-vm-modules`, without which the MongoDB driver fails inside Jest (ADR 0005).
-- `npm run setup` brings up the local infrastructure, generates the Identity signing key into `.env`, applies the migrations, seeds the admin, then builds and starts `identity` and `gateway` in compose (gateway on `127.0.0.1:8080`); `test:e2e` depends on it. `npm run infra:up` starts the infrastructure alone.
+- `npm run setup` generates the Identity signing key into `.env` and starts the whole stack in compose as it would be deployed: the infrastructure without published ports, the `identity-migrate` and `identity-seed` jobs, then `identity` and `gateway` (gateway on `127.0.0.1:8080`); `test:e2e` depends on it. `npm run infra:up` starts the infrastructure alone with `docker-compose.dev.yml`, which publishes its ports on `127.0.0.1`.
 - The Prisma client is generated on `npm install` (`npm run prisma:generate`) into `apps/*/src/infra/prisma/generated`, which is not versioned.
-- Services on the host: `npm run infra:up`, `npm run build`, then `npm run identity:start` / `gateway:start` (read `.env`). Nest needs decorator metadata, so services do not run through `tsx`.
+- Services on the host: `npm run infra:up`, `npm run identity:migrate`, `npm run build`, then `npm run identity:start` / `gateway:start` (read `.env`). Nest needs decorator metadata, so services do not run through `tsx`.
 - `npm run test:mutation` runs Stryker without the incremental cache. CI runs it with `--incremental` on pull requests (baseline cached from the branch or `develop`) and in full on pushes to `develop` and `main`.
 - `npm run req:check` checks that the IDs declared in the phase READMEs have tests.
 - Before finishing a phase: `format:check`, `lint`, `typecheck`, `build`, the three test levels, `test:mutation` and `req:check`.

@@ -11,12 +11,15 @@ const exampleFile = path.join(root, '.env.example');
 // Phase 1 kept the key in a file; reusing it keeps already issued tokens valid.
 const legacyIdentityKeyFile = path.join(root, 'keys/identity/jwt-private.pem');
 const identityKeyVariable = 'IDENTITY_JWT_PRIVATE_KEY';
-const INFRASTRUCTURE_SERVICES = [
+// The jobs are not listed: compose runs them as dependencies of identity.
+const STACK = [
   'postgres',
   'mongo',
   'redis-identity',
   'redis-gateway',
   'rabbitmq',
+  'identity',
+  'gateway',
 ];
 
 function syncEnvFile(): void {
@@ -66,32 +69,20 @@ function run(description: string, command: string, args: string[]): void {
 
 syncEnvFile();
 generateIdentityKey();
-run('start the infrastructure with docker', 'docker', [
-  'compose',
-  'up',
-  '--detach',
-  '--wait',
-  ...INFRASTRUCTURE_SERVICES,
-]);
-// npm sets npm_execpath; running its CLI through node avoids spawning npm.cmd through a shell.
-const npm = process.env['npm_execpath'];
-if (npm === undefined) {
-  process.stderr.write('run this script through npm: npm run setup\n');
-  process.exit(1);
-}
-run('apply the identity migrations', process.execPath, [npm, 'run', 'identity:migrate']);
-run('seed the identity admin', process.execPath, [npm, 'run', 'identity:seed']);
-run('build and start the services with docker', 'docker', [
+// Compose starts the infrastructure, runs the migration and seed jobs, then the services, each
+// waiting for what it depends on; nothing reaches the databases from the host.
+run('build and start the stack with docker', 'docker', [
   'compose',
   'up',
   '--detach',
   '--wait',
   '--build',
-  'identity',
-  'gateway',
+  '--remove-orphans',
+  ...STACK,
 ]);
 
 const gatewayPort = parseEnv(readFileSync(envFile, 'utf8'))['GATEWAY_PUBLISHED_PORT'];
 process.stdout.write(
-  `infrastructure and services are up; gateway at http://127.0.0.1:${String(gatewayPort)}\n`,
+  `infrastructure and services are up; gateway at http://127.0.0.1:${String(gatewayPort)}
+`,
 );

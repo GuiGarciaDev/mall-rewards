@@ -25,7 +25,7 @@ Prerequisites: Node.js 26, npm 11 and Docker.
 
 ```bash
 npm install
-npm run setup           # infrastructure, signing key, migrations, admin user, identity and gateway containers
+npm run setup           # signing key, then the stack: infrastructure, migration and seed jobs, identity and gateway
 npm test
 curl http://127.0.0.1:8080/.well-known/jwks.json   # everything goes through the gateway
 ```

@@ -3,6 +3,14 @@ import path from 'node:path';
 
 const root = path.resolve(__dirname, '..');
 const APPLICATION_SERVICES = ['identity', 'gateway'] as const;
+const INFRASTRUCTURE_SERVICES = [
+  'postgres',
+  'mongo',
+  'redis-identity',
+  'redis-gateway',
+  'rabbitmq',
+] as const;
+const JOBS = ['identity-migrate', 'identity-seed'] as const;
 
 function docker(...args: string[]): string {
   const result = spawnSync('docker', args, { cwd: root, encoding: 'utf8', timeout: 60_000 });
@@ -13,7 +21,21 @@ function docker(...args: string[]): string {
 }
 
 function containerOf(service: string): string {
-  return docker('compose', 'ps', '--quiet', service);
+  return docker('compose', 'ps', '--all', '--quiet', service);
+}
+
+function state(service: string, field: string): string {
+  return docker('inspect', '--format', `{{.State.${field}}}`, containerOf(service));
+}
+
+interface ComposeConfig {
+  services: Record<string, { ports?: { host_ip?: string; published?: string }[] }>;
+}
+
+function composeConfig(...files: string[]): ComposeConfig {
+  return JSON.parse(
+    docker('compose', ...files.flatMap((file) => ['-f', file]), 'config', '--format', 'json'),
+  ) as ComposeConfig;
 }
 
 interface PortBinding {
@@ -78,4 +100,35 @@ describe('application containers started by npm run setup', () => {
     ]);
     expect(hostBindings('identity')).toEqual([]);
   });
+
+  it.each(JOBS)('NFR-G30: the %s job ran to completion and exited 0', (job) => {
+    expect(state(job, 'Status')).toBe('exited');
+    expect(state(job, 'ExitCode')).toBe('0');
+  });
+
+  it('NFR-G30: identity started only after the migrations and the admin seed finished', () => {
+    const started = Date.parse(state('identity', 'StartedAt'));
+
+    expect(Date.parse(state('identity-migrate', 'FinishedAt'))).toBeLessThan(started);
+    expect(Date.parse(state('identity-seed', 'FinishedAt'))).toBeLessThan(started);
+    expect(Date.parse(state('identity-migrate', 'FinishedAt'))).toBeLessThan(
+      Date.parse(state('identity-seed', 'StartedAt')),
+    );
+  });
+
+  it.each(INFRASTRUCTURE_SERVICES)('NFR-G30: %s publishes no port on the host', (service) => {
+    expect(hostBindings(service)).toEqual([]);
+  });
+
+  it.each(INFRASTRUCTURE_SERVICES)(
+    'NFR-G30: only the development override publishes the ports of %s, on 127.0.0.1',
+    (service) => {
+      const hostIps = composeConfig('docker-compose.yml', 'docker-compose.dev.yml').services[
+        service
+      ]?.ports?.map((port) => port.host_ip);
+
+      expect(composeConfig('docker-compose.yml').services[service]?.ports).toBeUndefined();
+      expect(new Set(hostIps)).toEqual(new Set(['127.0.0.1']));
+    },
+  );
 });
