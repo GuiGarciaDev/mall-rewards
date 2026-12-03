@@ -1,5 +1,5 @@
 import type { Clock, IdGenerator } from '@mall/kernel';
-import { RefreshSession } from '../domain/refresh-session';
+import { RefreshSession, type SessionLifetime } from '../domain/refresh-session';
 import type { User } from '../domain/user';
 import type { AccessTokenIssuer, RefreshSessionStore, SecretGenerator, TokenHasher } from './ports';
 import { RefreshToken } from './refresh-token';
@@ -11,8 +11,10 @@ export interface TokenPair {
   refreshTokenExpiresAt: Date;
 }
 
-export interface SessionPolicy {
-  refreshTokenTtlMs: number;
+export type SessionPolicy = SessionLifetime;
+
+export interface LoginContext {
+  userAgent: string | null;
 }
 
 export interface NewRefreshToken {
@@ -31,16 +33,18 @@ export class SessionTokens {
     private readonly policy: SessionPolicy,
   ) {}
 
-  async start(user: User): Promise<TokenPair> {
+  async start(user: User, context: LoginContext): Promise<TokenPair> {
     const now = this.clock.now();
     const familyId = this.ids.generate();
     const refresh = this.newRefreshToken(familyId);
     const session = RefreshSession.start({
       familyId,
+      sessionId: this.ids.generate(),
       userId: user.id,
       tokenHash: refresh.hash,
+      userAgent: context.userAgent,
       now,
-      ttlMs: this.policy.refreshTokenTtlMs,
+      lifetime: this.policy,
     });
     await this.sessions.create(session);
     return this.pair(user, refresh.token, session, now);
@@ -57,7 +61,10 @@ export class SessionTokens {
     session: RefreshSession,
     now: Date,
   ): Promise<TokenPair> {
-    const access = await this.accessTokens.issue({ userId: user.id, role: user.role }, now);
+    const access = await this.accessTokens.issue(
+      { userId: user.id, role: user.role, sessionId: session.sessionId },
+      now,
+    );
     return {
       accessToken: access.token,
       accessTokenExpiresAt: access.expiresAt,

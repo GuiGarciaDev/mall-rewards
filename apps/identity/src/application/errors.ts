@@ -34,3 +34,10 @@ export class UserNotFoundError extends Error {
     this.name = 'UserNotFoundError';
   }
 }
+
+export class SessionNotFoundError extends Error {
+  constructor() {
+    super('Session not found.');
+    this.name = 'SessionNotFoundError';
+  }
+}

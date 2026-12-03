@@ -14,11 +14,13 @@ import type { PasswordHasher } from '../application/ports';
 import { SessionTokens } from '../application/session-tokens';
 import {
   GetMe,
+  ListSessions,
   Login,
   Logout,
   LogoutAll,
   RefreshUserSession,
   RegisterCustomer,
+  RevokeSession,
 } from '../application/use-cases';
 import type { IdentityConfig } from './config';
 import { RandomSecretGenerator, Sha256TokenHasher } from './crypto/crypto-adapters';
@@ -61,7 +63,7 @@ export class IdentityModule {
     const users = new PrismaUserRepository(prisma);
     const sessions = new RedisRefreshSessionStore(redis);
     const tokenHasher = new Sha256TokenHasher();
-    const policy = { refreshTokenTtlMs: config.refreshTokenTtlSeconds * 1000 };
+    const policy = config.session;
     const sessionTokens = new SessionTokens(
       sessions,
       new JoseAccessTokenIssuer(
@@ -138,6 +140,8 @@ export class IdentityModule {
         { provide: Logout, useValue: new Logout(sessions) },
         { provide: LogoutAll, useValue: new LogoutAll(sessions) },
         { provide: GetMe, useValue: new GetMe(users) },
+        { provide: ListSessions, useValue: new ListSessions(sessions, clock) },
+        { provide: RevokeSession, useValue: new RevokeSession(sessions) },
       ],
     };
   }

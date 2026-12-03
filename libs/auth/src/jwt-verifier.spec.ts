@@ -82,6 +82,15 @@ describe('JwtVerifier', () => {
     await expect(verifier.verify(await sign(trusted))).resolves.toEqual({
       id: 'user-1',
       role: 'CUSTOMER',
+      sessionId: null,
+    });
+  });
+
+  it('FR-ID14: reads the session the token belongs to from the sid claim', async () => {
+    await expect(verifier.verify(await sign(trusted, { sid: 'session-1' }))).resolves.toEqual({
+      id: 'user-1',
+      role: 'CUSTOMER',
+      sessionId: 'session-1',
     });
   });
 
@@ -143,6 +152,8 @@ describe('JwtVerifier', () => {
     ['without a role', { role: undefined }],
     ['with an empty role', { role: '' }],
     ['with a non-string role', { role: 42 }],
+    ['with an empty session id', { sid: '' }],
+    ['with a non-string session id', { sid: 7 }],
   ])('rejects a token %s', async (_case, payload) => {
     await expect(verifier.verify(await sign(trusted, payload))).rejects.toThrow(InvalidTokenError);
   });

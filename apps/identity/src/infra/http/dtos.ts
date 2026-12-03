@@ -87,3 +87,24 @@ export class MeResponse {
   @ApiProperty({ format: 'date-time' })
   createdAt!: string;
 }
+
+export class SessionResponse {
+  @ApiProperty({ format: 'uuid' })
+  id!: string;
+
+  @ApiProperty({ format: 'date-time', description: 'When the user signed in.' })
+  createdAt!: string;
+
+  @ApiProperty({ format: 'date-time', description: 'Last login or refresh of the session.' })
+  lastUsedAt!: string;
+
+  @ApiProperty({
+    type: String,
+    nullable: true,
+    example: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)',
+  })
+  userAgent!: string | null;
+
+  @ApiProperty({ description: 'Whether the access token of this request belongs to the session.' })
+  current!: boolean;
+}

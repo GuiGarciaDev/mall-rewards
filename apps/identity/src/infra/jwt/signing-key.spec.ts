@@ -60,7 +60,7 @@ describe('signing key', () => {
     );
   });
 
-  it('FR-ID03: issues RS256 tokens with the kid, claims and expiry verifiable through the JWKS', async () => {
+  it('FR-ID03 FR-ID14: issues RS256 tokens with the kid, claims, session id and expiry verifiable through the JWKS', async () => {
     const key = await signingKeyFromPem(rsaPem);
     const issuedAt = new Date('2026-12-01T12:00:00.900Z');
     const issuer = new JoseAccessTokenIssuer(
@@ -69,7 +69,10 @@ describe('signing key', () => {
       new SequentialIdGenerator(),
     );
 
-    const issued = await issuer.issue({ userId: 'user-1', role: 'CUSTOMER' }, issuedAt);
+    const issued = await issuer.issue(
+      { userId: 'user-1', role: 'CUSTOMER', sessionId: 'session-1' },
+      issuedAt,
+    );
 
     expect(issued.expiresAt).toEqual(new Date('2026-12-01T12:15:00.000Z'));
     const { payload, protectedHeader } = await jwtVerify(
@@ -86,6 +89,7 @@ describe('signing key', () => {
     expect(payload).toEqual({
       sub: 'user-1',
       role: 'CUSTOMER',
+      sid: 'session-1',
       iss: 'identity',
       aud: 'mall',
       iat: 1_796_126_400,

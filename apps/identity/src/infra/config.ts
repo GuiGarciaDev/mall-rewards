@@ -22,6 +22,7 @@ export const identityConfigSchema = z
     JWT_AUDIENCE: z.string().min(1).default('mall-rewards'),
     ACCESS_TOKEN_TTL_SECONDS: positiveInteger.default(15 * 60),
     REFRESH_TOKEN_TTL_SECONDS: positiveInteger.default(7 * 24 * 60 * 60),
+    SESSION_MAX_LIFETIME_SECONDS: positiveInteger.default(30 * 24 * 60 * 60),
     LOG_LEVEL: z
       .enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent'])
       .default('info'),
@@ -37,7 +38,10 @@ export const identityConfigSchema = z
       audience: env.JWT_AUDIENCE,
       accessTokenTtlSeconds: env.ACCESS_TOKEN_TTL_SECONDS,
     },
-    refreshTokenTtlSeconds: env.REFRESH_TOKEN_TTL_SECONDS,
+    session: {
+      refreshTokenTtlMs: env.REFRESH_TOKEN_TTL_SECONDS * 1000,
+      maxLifetimeMs: env.SESSION_MAX_LIFETIME_SECONDS * 1000,
+    },
   }));
 
 export type IdentityConfig = z.output<typeof identityConfigSchema>;

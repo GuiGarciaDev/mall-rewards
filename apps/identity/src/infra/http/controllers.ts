@@ -1,8 +1,21 @@
-import { Body, Controller, Get, Header, HttpCode, Inject, Post } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Delete,
+  Get,
+  Header,
+  Headers,
+  HttpCode,
+  Inject,
+  Param,
+  ParseUUIDPipe,
+  Post,
+} from '@nestjs/common';
 import {
   ApiConflictResponse,
   ApiCreatedResponse,
   ApiNoContentResponse,
+  ApiNotFoundResponse,
   ApiOkResponse,
   ApiOperation,
   ApiTags,
@@ -17,11 +30,13 @@ import { RefreshTokenReusedError } from '../../application/errors';
 import type { TokenPair } from '../../application/session-tokens';
 import {
   GetMe,
+  ListSessions,
   Login,
   Logout,
   LogoutAll,
   RefreshUserSession,
   RegisterCustomer,
+  RevokeSession,
 } from '../../application/use-cases';
 import {
   LoginRequest,
@@ -29,6 +44,7 @@ import {
   RefreshTokenRequest,
   RegisterCustomerRequest,
   RegisterCustomerResponse,
+  SessionResponse,
   TokenResponse,
 } from './dtos';
 
@@ -46,6 +62,8 @@ export class AuthController {
     private readonly logout: Logout,
     private readonly logoutAll: LogoutAll,
     private readonly getMe: GetMe,
+    private readonly listSessions: ListSessions,
+    private readonly revokeSession: RevokeSession,
     @Inject(CLOCK) private readonly clock: Clock,
     @Inject(LOGGER) private readonly logger: Logger,
   ) {}
@@ -66,8 +84,17 @@ export class AuthController {
   @ApiOperation({ summary: 'Exchanges credentials for a token pair (FR-ID03, FR-ID11)' })
   @ApiOkResponse({ type: TokenResponse })
   @ApiUnauthorizedResponse({ description: 'Invalid credentials or locked account.' })
-  async signIn(@Body() body: LoginRequest): Promise<TokenResponse> {
-    return this.toResponse(await this.login.execute(body));
+  async signIn(
+    @Body() body: LoginRequest,
+    @Headers('user-agent') userAgent: string | undefined,
+  ): Promise<TokenResponse> {
+    return this.toResponse(
+      await this.login.execute({
+        email: body.email,
+        password: body.password,
+        userAgent: userAgent ?? null,
+      }),
+    );
   }
 
   @Post('refresh')
@@ -101,6 +128,38 @@ export class AuthController {
   @ApiNoContentResponse()
   async signOutEverywhere(@CurrentUser() user: AuthenticatedUser): Promise<void> {
     await this.logoutAll.execute({ userId: user.id });
+  }
+
+  @Get('sessions')
+  @Authenticated()
+  @ApiOperation({
+    summary: 'Active sessions of the current user, most recently used first (FR-ID14)',
+  })
+  @ApiOkResponse({ type: SessionResponse, isArray: true })
+  async sessions(@CurrentUser() user: AuthenticatedUser): Promise<SessionResponse[]> {
+    const sessions = await this.listSessions.execute({
+      userId: user.id,
+      currentSessionId: user.sessionId,
+    });
+    return sessions.map((session) => ({
+      ...session,
+      createdAt: session.createdAt.toISOString(),
+      lastUsedAt: session.lastUsedAt.toISOString(),
+    }));
+  }
+
+  @Delete('sessions/:id')
+  @HttpCode(204)
+  @Authenticated()
+  @ApiOperation({ summary: 'Ends one session of the current user (FR-ID14)' })
+  @ApiNoContentResponse()
+  @ApiNotFoundResponse({ description: 'The user has no session with this id.' })
+  async endSession(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id', new ParseUUIDPipe()) sessionId: string,
+  ): Promise<void> {
+    await this.revokeSession.execute({ userId: user.id, sessionId });
+    this.logger.info({ userId: user.id, sessionId }, 'session revoked by its user');
   }
 
   @Get('me')

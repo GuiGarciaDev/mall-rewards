@@ -10,7 +10,7 @@ const required = {
 };
 
 describe('loadIdentityConfig', () => {
-  it('NFR-G14: applies the defaults of the requirements: 15-minute access and 7-day refresh tokens', () => {
+  it('NFR-G14 NFR-ID07: applies the defaults of the requirements: 15-minute access and 7-day refresh tokens, 30-day sessions', () => {
     expect(loadIdentityConfig(required)).toEqual({
       port: 3001,
       databaseUrl: required.IDENTITY_DATABASE_URL,
@@ -22,7 +22,7 @@ describe('loadIdentityConfig', () => {
         audience: 'mall-rewards',
         accessTokenTtlSeconds: 900,
       },
-      refreshTokenTtlSeconds: 604_800,
+      session: { refreshTokenTtlMs: 604_800_000, maxLifetimeMs: 2_592_000_000 },
     });
   });
 
@@ -34,6 +34,7 @@ describe('loadIdentityConfig', () => {
       JWT_AUDIENCE: 'audience',
       ACCESS_TOKEN_TTL_SECONDS: '60',
       REFRESH_TOKEN_TTL_SECONDS: '120',
+      SESSION_MAX_LIFETIME_SECONDS: '3600',
       LOG_LEVEL: 'debug',
     });
 
@@ -41,7 +42,7 @@ describe('loadIdentityConfig', () => {
       port: 4000,
       logLevel: 'debug',
       jwt: { issuer: 'issuer', audience: 'audience', accessTokenTtlSeconds: 60 },
-      refreshTokenTtlSeconds: 120,
+      session: { refreshTokenTtlMs: 120_000, maxLifetimeMs: 3_600_000 },
     });
   });
 
@@ -59,6 +60,7 @@ describe('loadIdentityConfig', () => {
     ['port 65536', { IDENTITY_PORT: '65536' }],
     ['a zero token TTL', { ACCESS_TOKEN_TTL_SECONDS: '0' }],
     ['a fractional token TTL', { REFRESH_TOKEN_TTL_SECONDS: '1.5' }],
+    ['a zero session lifetime', { SESSION_MAX_LIFETIME_SECONDS: '0' }],
     ['an unknown log level', { LOG_LEVEL: 'verbose' }],
     ['an empty signing key', { IDENTITY_JWT_PRIVATE_KEY: '' }],
     ['a signing key that is not base64', { IDENTITY_JWT_PRIVATE_KEY: pem }],

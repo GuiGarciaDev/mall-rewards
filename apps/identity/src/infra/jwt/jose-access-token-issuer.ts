@@ -25,7 +25,7 @@ export class JoseAccessTokenIssuer implements AccessTokenIssuer {
     const issuedAtSeconds = Math.floor(issuedAt.getTime() / 1000);
     const expiresAtSeconds = issuedAtSeconds + this.settings.ttlSeconds;
 
-    const token = await new SignJWT({ role: subject.role })
+    const token = await new SignJWT({ role: subject.role, sid: subject.sessionId })
       .setProtectedHeader({ alg: ACCESS_TOKEN_ALGORITHM, kid: this.key.kid, typ: 'JWT' })
       .setSubject(subject.userId)
       .setIssuer(this.settings.issuer)

@@ -20,6 +20,8 @@ export interface PasswordHasher {
 export interface RefreshSessionStore {
   create(session: RefreshSession): Promise<void>;
   find(familyId: string): Promise<RefreshSession | null>;
+  /** The user's sessions that have not expired, in no particular order. */
+  listForUser(userId: string): Promise<RefreshSession[]>;
   /** Atomically swaps the session only if its stored token hash is still `current.tokenHash`. */
   replace(current: RefreshSession, next: RefreshSession): Promise<boolean>;
   revoke(familyId: string): Promise<void>;
@@ -29,6 +31,7 @@ export interface RefreshSessionStore {
 export interface AccessTokenSubject {
   userId: string;
   role: Role;
+  sessionId: string;
 }
 
 export interface IssuedAccessToken {

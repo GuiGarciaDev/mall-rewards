@@ -67,6 +67,14 @@ export class InMemoryRefreshSessionStore implements RefreshSessionStore {
     return Promise.resolve(props === undefined ? null : RefreshSession.restore(props));
   }
 
+  listForUser(userId: string): Promise<RefreshSession[]> {
+    return Promise.resolve(
+      [...this.sessions.values()]
+        .filter((props) => props.userId === userId)
+        .map((props) => RefreshSession.restore(props)),
+    );
+  }
+
   replace(current: RefreshSession, next: RefreshSession): Promise<boolean> {
     const stored = this.sessions.get(current.familyId);
     if (stored?.tokenHash !== current.tokenHash) {
@@ -109,7 +117,7 @@ export const ACCESS_TOKEN_TTL_MS = 15 * 60 * 1000;
 export class FakeAccessTokenIssuer implements AccessTokenIssuer {
   issue(subject: AccessTokenSubject, issuedAt: Date): Promise<IssuedAccessToken> {
     return Promise.resolve({
-      token: `access:${subject.userId}:${subject.role}:${issuedAt.toISOString()}`,
+      token: `access:${subject.userId}:${subject.role}:${subject.sessionId}:${issuedAt.toISOString()}`,
       expiresAt: new Date(issuedAt.getTime() + ACCESS_TOKEN_TTL_MS),
     });
   }

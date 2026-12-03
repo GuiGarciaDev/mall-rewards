@@ -10,6 +10,7 @@ import {
   InvalidCredentialsError,
   InvalidRefreshTokenError,
   RefreshTokenReusedError,
+  SessionNotFoundError,
   UserAlreadyExistsError,
   UserNotFoundError,
 } from './errors';
@@ -55,6 +56,7 @@ export class RegisterCustomer {
 export interface LoginInput {
   email: string;
   password: string;
+  userAgent?: string | null;
 }
 
 export class Login {
@@ -94,7 +96,7 @@ export class Login {
           current.recordSuccessfulLogin();
         })
       : user;
-    return this.sessionTokens.start(loggedIn);
+    return this.sessionTokens.start(loggedIn, { userAgent: input.userAgent ?? null });
   }
 
   private timingEqualizer(): Promise<string> {
@@ -145,7 +147,7 @@ export class RefreshUserSession {
     }
 
     const refresh = this.sessionTokens.newRefreshToken(session.familyId);
-    const next = session.rotate(refresh.hash, now, this.policy.refreshTokenTtlMs);
+    const next = session.rotate(refresh.hash, now, this.policy);
     if (!(await this.sessions.replace(session, next))) {
       // Another request rotated the same token first: two uses of one token is a reuse.
       await this.sessions.revoke(session.familyId);
@@ -171,6 +173,61 @@ export class LogoutAll {
 
   async execute(input: { userId: string }): Promise<void> {
     await this.sessions.revokeAllForUser(input.userId);
+  }
+}
+
+export interface SessionView {
+  id: string;
+  createdAt: Date;
+  lastUsedAt: Date;
+  userAgent: string | null;
+  current: boolean;
+}
+
+export interface SessionOwner {
+  userId: string;
+  /** The session of the access token making the request, when it carries one. */
+  currentSessionId: string | null;
+}
+
+export class ListSessions {
+  constructor(
+    private readonly sessions: RefreshSessionStore,
+    private readonly clock: Clock,
+  ) {}
+
+  async execute(input: SessionOwner): Promise<SessionView[]> {
+    const now = this.clock.now().getTime();
+    const active = (await this.sessions.listForUser(input.userId)).filter(
+      (session) => session.expiresAt.getTime() > now,
+    );
+    return active
+      .sort(
+        (a, b) =>
+          b.lastUsedAt.getTime() - a.lastUsedAt.getTime() || a.sessionId.localeCompare(b.sessionId),
+      )
+      .map((session) => ({
+        id: session.sessionId,
+        createdAt: session.startedAt,
+        lastUsedAt: session.lastUsedAt,
+        userAgent: session.userAgent,
+        current: session.sessionId === input.currentSessionId,
+      }));
+  }
+}
+
+export class RevokeSession {
+  constructor(private readonly sessions: RefreshSessionStore) {}
+
+  /** @throws SessionNotFoundError when the user has no such session, including another user's. */
+  async execute(input: { userId: string; sessionId: string }): Promise<void> {
+    const owned = (await this.sessions.listForUser(input.userId)).find(
+      (session) => session.sessionId === input.sessionId,
+    );
+    if (owned === undefined) {
+      throw new SessionNotFoundError();
+    }
+    await this.sessions.revoke(owned.familyId);
   }
 }
 

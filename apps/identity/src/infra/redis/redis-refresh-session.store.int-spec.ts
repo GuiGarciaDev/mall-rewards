@@ -1,11 +1,12 @@
 import type { StartedRedisContainer } from '@testcontainers/redis';
 import type { Redis } from 'ioredis';
 import {
+  LIFETIME,
   refreshSessionStoreContract,
   session,
 } from '../../../test/contracts/refresh-session-store.contract';
 import { startRedisClient } from '../../../test/support';
-import { RefreshSession } from '../../domain/refresh-session';
+import { RefreshSession, type SessionLifetime } from '../../domain/refresh-session';
 import {
   RedisRefreshSessionStore,
   sessionKey,
@@ -40,17 +41,27 @@ describe('RedisRefreshSessionStore', () => {
       store = new RedisRefreshSessionStore(redis);
     });
 
-    it('NFR-ID02: expires the session in Redis at the refresh token expiry', async () => {
-      const now = Date.now();
-      const created = RefreshSession.start({
-        familyId: 'family-ttl',
+    function startAt(
+      familyId: string,
+      now: number,
+      lifetime: SessionLifetime,
+      tokenHash = `hash-${familyId}`,
+    ): RefreshSession {
+      return RefreshSession.start({
+        familyId,
+        sessionId: `session-of-${familyId}`,
         userId: 'user-1',
-        tokenHash: 'hash',
+        tokenHash,
+        userAgent: null,
         now: new Date(now),
-        ttlMs: 60_000,
+        lifetime,
       });
+    }
 
-      await store.create(created);
+    it('NFR-ID02: expires the session in Redis at the refresh token expiry', async () => {
+      await store.create(
+        startAt('family-ttl', Date.now(), { refreshTokenTtlMs: 60_000, maxLifetimeMs: 600_000 }),
+      );
 
       const sessionTtl = await redis.pttl(sessionKey('family-ttl'));
       const indexTtl = await redis.pttl(userSessionsKey('user-1'));
@@ -62,28 +73,62 @@ describe('RedisRefreshSessionStore', () => {
 
     it('NFR-ID02: rotation renews the TTL and the user index never expires before a session', async () => {
       const start = Date.now();
-      const short = RefreshSession.start({
-        familyId: 'family-a',
-        userId: 'user-1',
-        tokenHash: 'hash-a',
-        now: new Date(start),
-        ttlMs: 10_000,
+      const short = startAt('family-a', start, {
+        refreshTokenTtlMs: 10_000,
+        maxLifetimeMs: 600_000,
       });
-      const long = RefreshSession.start({
-        familyId: 'family-b',
-        userId: 'user-1',
-        tokenHash: 'hash-b',
-        now: new Date(start),
-        ttlMs: 120_000,
+      const long = startAt('family-b', start, {
+        refreshTokenTtlMs: 120_000,
+        maxLifetimeMs: 600_000,
       });
       await store.create(long);
       await store.create(short);
       expect(await redis.pttl(userSessionsKey('user-1'))).toBeGreaterThan(110_000);
 
-      await store.replace(short, short.rotate('hash-a2', new Date(start), 300_000));
+      await store.replace(
+        short,
+        short.rotate('hash-a2', new Date(start), {
+          refreshTokenTtlMs: 300_000,
+          maxLifetimeMs: 600_000,
+        }),
+      );
 
       expect(await redis.pttl(sessionKey('family-a'))).toBeGreaterThan(290_000);
       expect(await redis.pttl(userSessionsKey('user-1'))).toBeGreaterThan(290_000);
+    });
+
+    it('NFR-ID07: the Redis TTL of a rotated session never goes past the end of the session', async () => {
+      const lifetime = { refreshTokenTtlMs: 120_000, maxLifetimeMs: 60_000 };
+      const original = startAt('family-end', Date.now() - 30_000, lifetime);
+      await store.create(original);
+
+      await store.replace(original, original.rotate('hash-2', new Date(), lifetime));
+
+      const ttl = await redis.pttl(sessionKey('family-end'));
+      expect(ttl).toBeGreaterThan(25_000);
+      expect(ttl).toBeLessThanOrEqual(30_000);
+    });
+
+    it('FR-ID14: a family that already expired is left out of the list, though still indexed', async () => {
+      const lifetime = { refreshTokenTtlMs: 60_000, maxLifetimeMs: 600_000 };
+      await store.create(startAt('family-gone', Date.now(), lifetime));
+      await store.create(startAt('family-kept', Date.now(), lifetime));
+      await redis.del(sessionKey('family-gone'));
+
+      const listed = await store.listForUser('user-1');
+
+      expect(await redis.smembers(userSessionsKey('user-1'))).toContain('family-gone');
+      expect(listed.map((found) => found.familyId)).toEqual(['family-kept']);
+    });
+
+    it('FR-ID14: a session stored before session metadata existed is not found', async () => {
+      await redis.hset(sessionKey('family-old'), {
+        userId: 'user-1',
+        tokenHash: 'hash',
+        expiresAt: String(Date.now() + 60_000),
+      });
+
+      await expect(store.find('family-old')).resolves.toBeNull();
     });
 
     it('FR-ID05: of 20 simultaneous rotations of the same token, exactly one wins', async () => {
@@ -92,7 +137,10 @@ describe('RedisRefreshSessionStore', () => {
 
       const results = await Promise.all(
         Array.from({ length: 20 }, (_, index) =>
-          store.replace(original, original.rotate(`hash-${String(index + 1)}`, new Date(), 60_000)),
+          store.replace(
+            original,
+            original.rotate(`hash-${String(index + 1)}`, new Date(), LIFETIME),
+          ),
         ),
       );
 

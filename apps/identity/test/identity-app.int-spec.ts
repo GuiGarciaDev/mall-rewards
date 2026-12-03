@@ -424,6 +424,108 @@ describe('identity service', () => {
     });
   });
 
+  describe('sessions', () => {
+    const DAY = 24 * 60 * 60 * 1000;
+    const loginFrom = (userAgent: string, email = customer.email) =>
+      http().post('/auth/login').set('User-Agent', userAgent).send({ email, password: PASSWORD });
+    const sessions = (accessToken: string) =>
+      http().get('/auth/sessions').set('Authorization', `Bearer ${accessToken}`);
+    const endSession = (accessToken: string, id: string) =>
+      http().delete(`/auth/sessions/${id}`).set('Authorization', `Bearer ${accessToken}`);
+    const sessionIdOf = (accessToken: string): unknown =>
+      JSON.parse(Buffer.from(accessToken.split('.')[1] as string, 'base64url').toString()).sid;
+
+    it('FR-ID14: lists the sessions of the caller with their user agent, flagging the current one', async () => {
+      await register();
+      const { body: phone } = await loginFrom('Phone/1');
+      clock.advanceBy(60_000);
+      const { body: laptop } = await loginFrom('Laptop/2');
+      const startedAt = clock.now().toISOString();
+
+      const response = await sessions(laptop.accessToken as string);
+
+      expect(response.status).toBe(200);
+      expect(response.body).toEqual([
+        {
+          id: sessionIdOf(laptop.accessToken as string),
+          createdAt: startedAt,
+          lastUsedAt: startedAt,
+          userAgent: 'Laptop/2',
+          current: true,
+        },
+        expect.objectContaining({
+          id: sessionIdOf(phone.accessToken as string),
+          userAgent: 'Phone/1',
+          current: false,
+        }) as unknown,
+      ]);
+    });
+
+    it('FR-ID14: user A can neither see nor end a session of user B, which keeps working', async () => {
+      await register();
+      await register({ ...customer, email: 'bia@example.com', cpf: '111.444.777-35' });
+      const { body: ana } = await loginFrom('Ana/1');
+      const { body: bia } = await loginFrom('Bia/1', 'bia@example.com');
+      const biaSession = sessionIdOf(bia.accessToken as string) as string;
+
+      const listed = await sessions(ana.accessToken as string);
+      const ended = await endSession(ana.accessToken as string, biaSession);
+
+      expect(listed.body).toHaveLength(1);
+      expect(listed.body[0]).toMatchObject({ userAgent: 'Ana/1' });
+      expect(ended.status).toBe(404);
+      expect(ended.headers['content-type']).toMatch(/^application\/problem\+json/);
+      expect((await refresh(bia.refreshToken)).status).toBe(200);
+    });
+
+    it('FR-ID14: an ended session can no longer refresh, and the other sessions keep working', async () => {
+      await register();
+      const { body: first } = await loginFrom('Phone/1');
+      const { body: second } = await loginFrom('Laptop/2');
+
+      const ended = await endSession(
+        second.accessToken as string,
+        sessionIdOf(first.accessToken as string) as string,
+      );
+
+      expect(ended.status).toBe(204);
+      expect((await refresh(first.refreshToken)).status).toBe(401);
+      expect((await refresh(second.refreshToken)).status).toBe(200);
+      expect((await sessions(second.accessToken as string)).body).toHaveLength(1);
+    });
+
+    it('FR-ID14: the sessions API requires an access token and a session id that is a UUID', async () => {
+      await register();
+      const { body } = await loginFrom('Phone/1');
+
+      expect((await http().get('/auth/sessions')).status).toBe(401);
+      expect(
+        (await http().delete(`/auth/sessions/${String(sessionIdOf(body.accessToken as string))}`))
+          .status,
+      ).toBe(401);
+      expect((await endSession(body.accessToken as string, 'not-a-uuid')).status).toBe(400);
+    });
+
+    it('NFR-ID07: a session refreshed every 6 days refreshes 1 ms before 30 days and fails at 30 days', async () => {
+      await register();
+      const start = clock.now().getTime();
+      let { body: pair } = await loginFrom('Phone/1');
+      for (const day of [6, 12, 18, 24]) {
+        clock.set(new Date(start + day * DAY));
+        ({ body: pair } = await refresh(pair.refreshToken as string));
+      }
+      clock.set(new Date(start + 30 * DAY - 1));
+      const last = await refresh(pair.refreshToken as string);
+      clock.advanceBy(1);
+
+      const expired = await refresh(last.body.refreshToken as string);
+
+      expect(last.status).toBe(200);
+      expect(last.body.refreshExpiresIn).toBe(1);
+      expect(expired.status).toBe(401);
+    });
+  });
+
   describe('lockout', () => {
     it('FR-ID11: the 5th failed login locks the account for 15 minutes', async () => {
       await register();
@@ -555,6 +657,8 @@ describe('identity service', () => {
           '/auth/me',
           '/auth/refresh',
           '/auth/register',
+          '/auth/sessions',
+          '/auth/sessions/{id}',
         ].sort(),
       );
       expect(response.body.components.schemas.RegisterCustomerRequest.required).toEqual([
@@ -564,6 +668,7 @@ describe('identity service', () => {
         'password',
       ]);
       expect(response.body.paths['/auth/me'].get.security).toEqual([{ bearer: [] }]);
+      expect(response.body.paths['/auth/sessions/{id}'].delete.security).toEqual([{ bearer: [] }]);
     });
   });
 });

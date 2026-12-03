@@ -8,6 +8,7 @@ import {
 import {
   InvalidCredentialsError,
   InvalidRefreshTokenError,
+  SessionNotFoundError,
   UserAlreadyExistsError,
   UserNotFoundError,
 } from '../../application/errors';
@@ -26,7 +27,7 @@ export function mapIdentityError(error: unknown): HttpException | undefined {
   if (error instanceof InvalidRefreshTokenError) {
     return new UnauthorizedException('The refresh token is invalid or expired.');
   }
-  if (error instanceof UserNotFoundError) {
+  if (error instanceof UserNotFoundError || error instanceof SessionNotFoundError) {
     return new NotFoundException(error.message);
   }
   return undefined;
