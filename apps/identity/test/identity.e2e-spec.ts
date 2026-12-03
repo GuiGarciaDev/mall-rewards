@@ -26,7 +26,7 @@ async function post(base: string, route: string, body: object) {
 }
 
 // The identity container of the stack, reached the only way a client can: through the gateway.
-const gateway = `http://127.0.0.1:${required('GATEWAY_PUBLISHED_PORT')}`;
+const gateway = `https://127.0.0.1:${required('EDGE_HTTPS_PUBLISHED_PORT')}`;
 const baseUrl = `${gateway}/api`;
 const jwksUrl = new URL(`${gateway}/.well-known/jwks.json`);
 

@@ -170,9 +170,10 @@ services:
       JWT_ISSUER: ${JWT_ISSUER}
       JWT_AUDIENCE: ${JWT_AUDIENCE}
       GATEWAY_CORS_ORIGINS: ${GATEWAY_CORS_ORIGINS}
+      # Only the edge proxy's own address: anything else on the edge network, including the
+      # address published ports arrive from, cannot set the client address.
+      GATEWAY_TRUSTED_PROXIES: 10.250.0.10
       LOG_LEVEL: ${LOG_LEVEL}
-    ports:
-      - '127.0.0.1:${GATEWAY_PUBLISHED_PORT}:3000'
     depends_on:
       identity:
         condition: service_healthy
@@ -181,6 +182,30 @@ services:
     networks:
       - edge
       - backend
+
+  # The only container with published ports (NFR-GW03).
+  edge:
+    image: nginxinc/nginx-unprivileged:1.29-alpine
+    environment:
+      EDGE_HTTPS_PUBLISHED_PORT: ${EDGE_HTTPS_PUBLISHED_PORT}
+    ports:
+      - '127.0.0.1:${EDGE_HTTPS_PUBLISHED_PORT}:8443'
+      - '127.0.0.1:${EDGE_HTTP_PUBLISHED_PORT}:8080'
+    volumes:
+      - ./infra/edge/templates:/etc/nginx/templates:ro
+      - ./keys/edge/server.crt:/etc/nginx/certs/server.crt:ro
+      - ./keys/edge/server.key:/etc/nginx/certs/server.key:ro
+    healthcheck:
+      test: ['CMD', 'wget', '-q', '-O', '/dev/null', 'http://127.0.0.1:8080/healthz']
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    depends_on:
+      gateway:
+        condition: service_healthy
+    networks:
+      edge:
+        ipv4_address: 10.250.0.10
 
 volumes:
   postgres-data:

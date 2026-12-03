@@ -18,7 +18,7 @@ function required(name: string): string {
   return value;
 }
 
-const gateway = `http://127.0.0.1:${required('GATEWAY_PUBLISHED_PORT')}`;
+const gateway = `https://127.0.0.1:${required('EDGE_HTTPS_PUBLISHED_PORT')}`;
 
 async function post(route: string, body: object) {
   const response = await fetch(`${gateway}${route}`, {

@@ -27,7 +27,7 @@ Prerequisites: Node.js 26, npm 11 and Docker.
 npm install
 npm run setup           # signing key, then the stack: infrastructure, migration and seed jobs, identity and gateway
 npm test
-curl http://127.0.0.1:8080/.well-known/jwks.json   # everything goes through the gateway
+curl --cacert keys/edge/ca.crt https://127.0.0.1:8443/.well-known/jwks.json   # through the edge proxy and the gateway
 ```
 
 ## Documentation

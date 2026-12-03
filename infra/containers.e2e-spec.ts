@@ -123,11 +123,17 @@ describe('application containers started by npm run setup', () => {
     },
   );
 
-  it('NFR-GW03: the gateway is the only application service with a published port', () => {
-    expect(hostBindings('gateway')).toEqual([
-      { HostIp: '127.0.0.1', HostPort: expect.stringMatching(/^\d+$/) },
+  it('NFR-GW03: the edge proxy is the only container with published ports, all on 127.0.0.1', () => {
+    expect(hostBindings('edge').map((binding) => binding.HostIp)).toEqual([
+      '127.0.0.1',
+      '127.0.0.1',
     ]);
+    expect(hostBindings('gateway')).toEqual([]);
     expect(hostBindings('identity')).toEqual([]);
+  });
+
+  it('NFR-GW03: the edge proxy runs as a non-root user', () => {
+    expect(docker('compose', 'exec', '-T', 'edge', 'id', '-u')).not.toBe('0');
   });
 
   it.each(JOBS)('NFR-G30: the %s job ran to completion and exited 0', (job) => {
@@ -163,6 +169,10 @@ describe('application containers started by npm run setup', () => {
 
   it('NFR-G29: the gateway is the only service on both the edge and the backend networks', () => {
     expect(networksOf('gateway')).toEqual(['backend', 'edge']);
+  });
+
+  it('NFR-G29: the edge proxy is only on the edge network', () => {
+    expect(networksOf('edge')).toEqual(['edge']);
   });
 
   it.each(BACKEND_ONLY)('NFR-G29: %s is only on the backend network', (service) => {
