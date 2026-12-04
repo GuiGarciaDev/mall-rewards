@@ -1,0 +1,17 @@
+{
+  "name": "@mall/contracts",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Message contracts shared between services: the envelope and a Zod schema per event and command",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "scripts": {
+    "build": "tsc -b tsconfig.build.json"
+  },
+  "files": [
+    "dist"
+  ],
+  "dependencies": {
+    "zod": "^4.6.7"
+  }
+}

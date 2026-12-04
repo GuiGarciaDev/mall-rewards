@@ -1,6 +1,8 @@
+import type { Outgoing } from '@mall/contracts';
 import { UserAlreadyExistsError } from '../src/application/errors';
 import type {
   AccessTokenIssuer,
+  EventOutbox,
   AccessTokenSubject,
   IssuedAccessToken,
   LoginAttemptStore,
@@ -15,10 +17,27 @@ import { LoginThrottle, type LoginThrottleProps } from '../src/domain/login-thro
 import { RefreshSession, type RefreshSessionProps } from '../src/domain/refresh-session';
 import { User, type UserProps } from '../src/domain/user';
 
+/** Records the events in the order they were added, each with its contract type. */
+export class InMemoryEventOutbox implements EventOutbox {
+  readonly events: { type: string; payload: unknown }[] = [];
+
+  add(events: readonly Outgoing[]): Promise<void> {
+    this.events.push(
+      ...events.map((event) => ({
+        type: event.contract.type,
+        payload: event.contract.payload.parse(event.payload),
+      })),
+    );
+    return Promise.resolve();
+  }
+}
+
 export class InMemoryUserRepository implements UserRepository {
   private readonly rows = new Map<string, UserProps>();
 
-  add(user: User): Promise<void> {
+  constructor(private readonly outbox: InMemoryEventOutbox = new InMemoryEventOutbox()) {}
+
+  add(user: User, events: readonly Outgoing[]): Promise<void> {
     const props = user.toProps();
     for (const row of this.rows.values()) {
       const sameCpf = props.cpf !== null && row.cpf !== null && row.cpf.equals(props.cpf);
@@ -27,7 +46,7 @@ export class InMemoryUserRepository implements UserRepository {
       }
     }
     this.rows.set(props.id, props);
-    return Promise.resolve();
+    return this.outbox.add(events);
   }
 
   findById(id: string): Promise<User | null> {

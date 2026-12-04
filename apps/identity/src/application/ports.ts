@@ -1,3 +1,4 @@
+import type { Outgoing } from '@mall/contracts';
 import type { Email } from '../domain/email';
 import type { LoginThrottle } from '../domain/login-throttle';
 import type { RefreshSession } from '../domain/refresh-session';
@@ -5,8 +6,11 @@ import type { Role } from '../domain/role';
 import type { User } from '../domain/user';
 
 export interface UserRepository {
-  /** @throws UserAlreadyExistsError when the email or the CPF is taken. */
-  add(user: User): Promise<void>;
+  /**
+   * Stores the user and its events in one transaction (NFR-G09).
+   * @throws UserAlreadyExistsError when the email or the CPF is taken; then neither is stored.
+   */
+  add(user: User, events: readonly Outgoing[]): Promise<void>;
   findById(id: string): Promise<User | null>;
   findByEmail(email: Email): Promise<User | null>;
 }
@@ -61,4 +65,14 @@ export interface TokenHasher {
 
 export interface SecretGenerator {
   generate(): string;
+}
+
+/**
+ * Events about sessions, which live in Redis: no transaction spans both stores, so the use cases
+ * write the event before revoking. A failed revocation then leaves an event for a session that
+ * still exists, which only denies its access tokens early; the other order could leave a revoked
+ * session whose access tokens keep working.
+ */
+export interface EventOutbox {
+  add(events: readonly Outgoing[]): Promise<void>;
 }

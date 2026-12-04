@@ -83,7 +83,12 @@ describe('Authenticated', () => {
       .set('Authorization', `Bearer ${await token('CUSTOMER')}`);
 
     expect(response.status).toBe(200);
-    expect(response.body).toEqual({ id: 'user-1', role: 'CUSTOMER', sessionId: null });
+    expect(response.body).toEqual({
+      id: 'user-1',
+      role: 'CUSTOMER',
+      sessionId: null,
+      issuedAt: NOW.toISOString(),
+    });
   });
 
   it('NFR-G10: answers 401 without an Authorization header', async () => {
@@ -119,7 +124,12 @@ describe('Authenticated', () => {
       .set('Authorization', `Bearer ${await token('MERCHANT')}`);
 
     expect(admin.status).toBe(200);
-    expect(admin.body).toEqual({ id: 'user-1', role: 'ADMIN', sessionId: null });
+    expect(admin.body).toEqual({
+      id: 'user-1',
+      role: 'ADMIN',
+      sessionId: null,
+      issuedAt: NOW.toISOString(),
+    });
     expect(merchant.status).toBe(200);
   });
 

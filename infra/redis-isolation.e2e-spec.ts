@@ -1,3 +1,4 @@
+import { outsideRateLimit } from '@mall/testing';
 import { spawnSync } from 'node:child_process';
 import { randomInt, randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
@@ -75,11 +76,13 @@ function floodGatewayRedisUntilItEvicts(evictedBefore: number): void {
 const gateway = `https://127.0.0.1:${required('EDGE_HTTPS_PUBLISHED_PORT')}`;
 
 async function post(route: string, body: object): Promise<{ status: number; body: unknown }> {
-  const response = await fetch(`${gateway}${route}`, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify(body),
-  });
+  const response = await outsideRateLimit(() =>
+    fetch(`${gateway}${route}`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(body),
+    }),
+  );
   return { status: response.status, body: await response.json() };
 }
 

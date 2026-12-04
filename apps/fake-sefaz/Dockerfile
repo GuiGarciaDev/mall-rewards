@@ -9,9 +9,11 @@ COPY apps/purchases/package.json apps/purchases/
 COPY apps/fake-sefaz/package.json apps/fake-sefaz/
 COPY libs/auth/package.json libs/auth/
 COPY libs/config/package.json libs/config/
+COPY libs/contracts/package.json libs/contracts/
 COPY libs/http/package.json libs/http/
 COPY libs/kernel/package.json libs/kernel/
 COPY libs/logger/package.json libs/logger/
+COPY libs/messaging/package.json libs/messaging/
 COPY libs/testing/package.json libs/testing/
 
 FROM manifests AS build

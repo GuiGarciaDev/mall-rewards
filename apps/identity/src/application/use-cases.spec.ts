@@ -3,6 +3,7 @@ import {
   FakeAccessTokenIssuer,
   FakePasswordHasher,
   FakeTokenHasher,
+  InMemoryEventOutbox,
   InMemoryLoginAttemptStore,
   InMemoryRefreshSessionStore,
   InMemoryUserRepository,
@@ -51,7 +52,8 @@ const registration = {
 function setup() {
   const clock = new FixedClock(NOW);
   const ids = new SequentialIdGenerator();
-  const users = new InMemoryUserRepository();
+  const events = new InMemoryEventOutbox();
+  const users = new InMemoryUserRepository(events);
   const sessions = new InMemoryRefreshSessionStore();
   const attempts = new InMemoryLoginAttemptStore();
   const hasher = new FakePasswordHasher();
@@ -69,6 +71,7 @@ function setup() {
 
   return {
     clock,
+    events,
     users,
     sessions,
     attempts,
@@ -76,12 +79,20 @@ function setup() {
     tokenHasher,
     register: new RegisterCustomer(users, hasher, ids, clock),
     login: new Login(users, hasher, attempts, tokenHasher, sessionTokens, clock),
-    refresh: new RefreshUserSession(users, sessions, sessionTokens, tokenHasher, clock, policy),
-    logout: new Logout(sessions),
-    logoutAll: new LogoutAll(sessions),
+    refresh: new RefreshUserSession(
+      users,
+      sessions,
+      sessionTokens,
+      tokenHasher,
+      clock,
+      policy,
+      events,
+    ),
+    logout: new Logout(sessions, events, clock),
+    logoutAll: new LogoutAll(sessions, events, clock),
     getMe: new GetMe(users),
     listSessions: new ListSessions(sessions, clock),
-    revokeSession: new RevokeSession(sessions),
+    revokeSession: new RevokeSession(sessions, events, clock),
     ensureAdmin: new EnsureAdmin(users, hasher, ids, clock),
   };
 }
@@ -859,7 +870,7 @@ describe('EnsureAdmin', () => {
     });
     jest.spyOn(harness.users, 'findByEmail').mockResolvedValueOnce(null);
     jest.spyOn(harness.users, 'add').mockImplementationOnce(async () => {
-      await harness.users.add(winner);
+      await harness.users.add(winner, []);
       throw new UserAlreadyExistsError();
     });
 
@@ -882,4 +893,221 @@ describe('EnsureAdmin', () => {
 
     await expect(harness.ensureAdmin.execute(admin)).rejects.toThrow('database down');
   });
+});
+
+describe('integration events', () => {
+  const revokedAt = (offsetMs = 0) => new Date(NOW.getTime() + offsetMs).toISOString();
+
+  it('FR-ID12: a registration publishes UserRegistered with the CPF digits and the role', async () => {
+    const harness = setup();
+
+    const { id } = await harness.register.execute(registration);
+
+    expect(harness.events.events).toEqual([
+      {
+        type: 'UserRegistered',
+        payload: { userId: id, role: 'CUSTOMER', cpf: '52998224725', registeredAt: revokedAt() },
+      },
+    ]);
+  });
+
+  it('FR-ID12: a registration refused as a conflict publishes nothing', async () => {
+    const harness = setup();
+    await harness.register.execute(registration);
+
+    await expect(harness.register.execute(registration)).rejects.toThrow(UserAlreadyExistsError);
+
+    expect(harness.events.events).toHaveLength(1);
+  });
+
+  it('FR-ID12: the seeded admin is published once, without a CPF', async () => {
+    const harness = setup();
+
+    const { id } = await harness.ensureAdmin.execute({
+      name: 'Admin',
+      email: 'admin@mall.test',
+      password: 'admin-pass-1',
+    });
+    await harness.ensureAdmin.execute({
+      name: 'Admin',
+      email: 'admin@mall.test',
+      password: 'admin-pass-1',
+    });
+
+    expect(harness.events.events).toEqual([
+      {
+        type: 'UserRegistered',
+        payload: { userId: id, role: 'ADMIN', cpf: null, registeredAt: revokedAt() },
+      },
+    ]);
+  });
+
+  it('FR-ID15: logout publishes SessionRevoked with the sid of the session', async () => {
+    const harness = setup();
+    const { id, pair } = await registeredAndLoggedIn(harness);
+    harness.clock.advanceBy(5_000);
+
+    await harness.logout.execute({ refreshToken: pair.refreshToken });
+
+    expect(harness.events.events.slice(1)).toEqual([
+      {
+        type: 'SessionRevoked',
+        payload: {
+          userId: id,
+          sessionId: sessionIdOf(pair),
+          reason: 'LOGOUT',
+          revokedAt: revokedAt(5_000),
+        },
+      },
+    ]);
+  });
+
+  it('FR-ID15: logging out a malformed or already ended session publishes nothing', async () => {
+    const harness = setup();
+    const { pair } = await registeredAndLoggedIn(harness);
+    await harness.logout.execute({ refreshToken: pair.refreshToken });
+
+    await harness.logout.execute({ refreshToken: pair.refreshToken });
+    await harness.logout.execute({ refreshToken: 'garbage' });
+
+    expect(harness.events.events.map((event) => event.type)).toEqual([
+      'UserRegistered',
+      'SessionRevoked',
+    ]);
+  });
+
+  it('FR-ID15: reuse of a refresh token publishes SessionRevoked for its session', async () => {
+    const harness = setup();
+    const { id, pair } = await registeredAndLoggedIn(harness);
+    await harness.refresh.execute({ refreshToken: pair.refreshToken });
+
+    await expect(harness.refresh.execute({ refreshToken: pair.refreshToken })).rejects.toThrow(
+      RefreshTokenReusedError,
+    );
+
+    expect(harness.events.events.slice(1)).toEqual([
+      {
+        type: 'SessionRevoked',
+        payload: {
+          userId: id,
+          sessionId: sessionIdOf(pair),
+          reason: 'REFRESH_TOKEN_REUSE',
+          revokedAt: revokedAt(),
+        },
+      },
+    ]);
+  });
+
+  it('FR-ID15: losing a rotation race is a reuse and publishes SessionRevoked', async () => {
+    const harness = setup();
+    const { pair } = await registeredAndLoggedIn(harness);
+    jest.spyOn(harness.sessions, 'replace').mockResolvedValueOnce(false);
+
+    await expect(harness.refresh.execute({ refreshToken: pair.refreshToken })).rejects.toThrow(
+      RefreshTokenReusedError,
+    );
+
+    expect(harness.events.events.slice(1)).toMatchObject([
+      { type: 'SessionRevoked', payload: { reason: 'REFRESH_TOKEN_REUSE' } },
+    ]);
+  });
+
+  it('FR-ID15: an expired session is ended without an event, its tokens having expired with it', async () => {
+    const harness = setup();
+    const { pair } = await registeredAndLoggedIn(harness);
+    harness.clock.advanceBy(SEVEN_DAYS);
+
+    await expect(harness.refresh.execute({ refreshToken: pair.refreshToken })).rejects.toThrow(
+      InvalidRefreshTokenError,
+    );
+
+    expect(harness.events.events.map((event) => event.type)).toEqual(['UserRegistered']);
+  });
+
+  it('FR-ID15: ending a session from the sessions API publishes SessionRevoked', async () => {
+    const harness = setup();
+    const { id, pair } = await registeredAndLoggedIn(harness);
+
+    await harness.revokeSession.execute({ userId: id, sessionId: sessionIdOf(pair) });
+    await expect(
+      harness.revokeSession.execute({ userId: id, sessionId: sessionIdOf(pair) }),
+    ).rejects.toThrow(SessionNotFoundError);
+
+    expect(harness.events.events.slice(1)).toEqual([
+      {
+        type: 'SessionRevoked',
+        payload: {
+          userId: id,
+          sessionId: sessionIdOf(pair),
+          reason: 'REVOKED_BY_USER',
+          revokedAt: revokedAt(),
+        },
+      },
+    ]);
+  });
+
+  it('FR-ID15: logout from all sessions publishes each session and then AllSessionsRevoked', async () => {
+    const harness = setup();
+    const { id, pair: first } = await registeredAndLoggedIn(harness);
+    const second = await harness.login.execute({ email: registration.email, password: PASSWORD });
+    await registerBia(harness);
+    harness.clock.advanceBy(1_500);
+
+    await harness.logoutAll.execute({ userId: id });
+
+    const published = harness.events.events.filter((event) => event.type !== 'UserRegistered');
+    expect(published.slice(0, 2)).toEqual(
+      expect.arrayContaining(
+        [first, second].map((pair) => ({
+          type: 'SessionRevoked',
+          payload: {
+            userId: id,
+            sessionId: sessionIdOf(pair),
+            reason: 'LOGOUT_ALL',
+            revokedAt: revokedAt(1_500),
+          },
+        })),
+      ),
+    );
+    expect(published.slice(2)).toEqual([
+      { type: 'AllSessionsRevoked', payload: { userId: id, revokedAt: revokedAt(1_500) } },
+    ]);
+  });
+
+  it('FR-ID15: a user without sessions still gets AllSessionsRevoked', async () => {
+    const harness = setup();
+    const { id } = await harness.register.execute(registration);
+
+    await harness.logoutAll.execute({ userId: id });
+
+    expect(harness.events.events.slice(1)).toEqual([
+      { type: 'AllSessionsRevoked', payload: { userId: id, revokedAt: revokedAt() } },
+    ]);
+  });
+
+  it.each([
+    ['logout', (harness: Harness, pair: TokenPair) => harness.logout.execute(pair)],
+    [
+      'the sessions API',
+      (harness: Harness, pair: TokenPair, userId: string) =>
+        harness.revokeSession.execute({ userId, sessionId: sessionIdOf(pair) }),
+    ],
+    [
+      'logout from all sessions',
+      (harness: Harness, _pair: TokenPair, userId: string) => harness.logoutAll.execute({ userId }),
+    ],
+  ])(
+    'FR-ID15: with %s, the event is written before the session ends, so a failed write ends nothing',
+    async (_case, revoke) => {
+      const harness = setup();
+      const { id, pair } = await registeredAndLoggedIn(harness);
+      jest.spyOn(harness.events, 'add').mockRejectedValueOnce(new Error('database down'));
+
+      await expect(revoke(harness, pair, id)).rejects.toThrow('database down');
+
+      await expect(
+        harness.refresh.execute({ refreshToken: pair.refreshToken }),
+      ).resolves.toHaveProperty('accessToken');
+    },
+  );
 });

@@ -16,6 +16,7 @@
     "apps/*/src/application/**/*.ts",
     "apps/gateway/src/infra/http/trusted-proxies.ts",
     "apps/gateway/src/infra/memory/**/*.ts",
+    "apps/purchases/src/infra/memory/**/*.ts",
     "apps/identity/src/infra/jwt/key-set.ts",
     "apps/identity/src/infra/jwt/key-rotation.ts",
     "scripts/requirements/requirements.ts",
@@ -23,6 +24,7 @@
     "!**/*.int-spec.ts",
     "!**/*.e2e-spec.ts",
     "!**/index.ts",
+    "!libs/messaging/src/{amqp-consumer,connection,postgres-outbox,publisher,runtime,topology}.ts",
     "!libs/testing/src/containers/start-*.ts"
   ],
   "ignorePatterns": ["docs", ".github", "reports", "coverage", "**/dist"],

@@ -1,0 +1,101 @@
+generator client {
+  provider     = "prisma-client"
+  output       = "../src/infra/prisma/generated"
+  moduleFormat = "cjs"
+  // Inferred from the tsconfig.json found at generation time otherwise, which the image build lacks.
+  importFileExtension = "js"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum PurchaseStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  UNDER_REVIEW
+  VALIDATION_DELAYED
+}
+
+model Store {
+  id        String   @id @db.Uuid
+  name      String   @db.VarChar(120)
+  cnpj      String   @unique @db.Char(14)
+  category  String   @db.VarChar(40)
+  active    Boolean
+  revision  Int
+  createdAt DateTime @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime @map("updated_at") @db.Timestamptz(3)
+
+  @@index([name, id])
+  @@map("stores")
+}
+
+model Purchase {
+  id                  String         @id @db.Uuid
+  customerId          String         @map("customer_id") @db.Uuid
+  // NFR-PU03: the database, not a read before the insert, guarantees one purchase per invoice.
+  invoiceKey          String         @unique @map("invoice_key") @db.Char(44)
+  contingencyIssueDay DateTime?      @map("contingency_issue_day") @db.Date
+  status              PurchaseStatus
+  statusReason        String?        @map("status_reason") @db.VarChar(500)
+  storeId             String?        @map("store_id") @db.Uuid
+  amountCents         BigInt?        @map("amount_cents")
+  issuedAt            DateTime?      @map("issued_at") @db.Timestamptz(3)
+  reviewerId          String?        @map("reviewer_id") @db.Uuid
+  reviewReason        String?        @map("review_reason") @db.VarChar(500)
+  reviewedAt          DateTime?      @map("reviewed_at") @db.Timestamptz(3)
+  submittedAt         DateTime       @map("submitted_at") @db.Timestamptz(3)
+  updatedAt           DateTime       @map("updated_at") @db.Timestamptz(3)
+
+  @@index([customerId, submittedAt(sort: Desc), id(sort: Desc)])
+  @@index([status, updatedAt, id])
+  @@map("purchases")
+}
+
+// FR-PU12: one row per customer and Brasília day, incremented only while below the limit.
+model DailySubmission {
+  customerId String   @map("customer_id") @db.Uuid
+  day        DateTime @db.Date
+  count      Int
+
+  @@id([customerId, day])
+  @@map("daily_submissions")
+}
+
+// The local copy of the users Identity registered (FR-ID12).
+model Customer {
+  id           String   @id @db.Uuid
+  cpf          String?  @db.Char(11)
+  registeredAt DateTime @map("registered_at") @db.Timestamptz(3)
+
+  @@map("customers")
+}
+
+// Transactional outbox (NFR-G09): written in the transaction of the change, published by the relay.
+model OutboxMessage {
+  id           String    @id @db.Uuid
+  sequence     BigInt    @default(autoincrement())
+  exchange     String    @db.VarChar(255)
+  routingKey   String    @map("routing_key") @db.VarChar(255)
+  messageType  String    @map("message_type") @db.VarChar(100)
+  body         Json
+  headers      Json      @default("{}")
+  expirationMs Int?      @map("expiration_ms")
+  createdAt    DateTime  @map("created_at") @db.Timestamptz(3)
+  publishedAt  DateTime? @map("published_at") @db.Timestamptz(3)
+
+  @@index([publishedAt, sequence])
+  @@map("outbox_messages")
+}
+
+// Inbox (NFR-G07): a message whose effect was committed, claimed in the same transaction.
+model ProcessedMessage {
+  consumer    String   @db.VarChar(255)
+  messageId   String   @map("message_id") @db.Uuid
+  processedAt DateTime @map("processed_at") @db.Timestamptz(3)
+
+  @@id([consumer, messageId])
+  @@map("processed_messages")
+}

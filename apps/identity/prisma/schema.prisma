@@ -27,3 +27,20 @@ model User {
 
   @@map("users")
 }
+
+// Transactional outbox (NFR-G09): written in the transaction of the change, published by the relay.
+model OutboxMessage {
+  id           String    @id @db.Uuid
+  sequence     BigInt    @default(autoincrement())
+  exchange     String    @db.VarChar(255)
+  routingKey   String    @map("routing_key") @db.VarChar(255)
+  messageType  String    @map("message_type") @db.VarChar(100)
+  body         Json
+  headers      Json      @default("{}")
+  expirationMs Int?      @map("expiration_ms")
+  createdAt    DateTime  @map("created_at") @db.Timestamptz(3)
+  publishedAt  DateTime? @map("published_at") @db.Timestamptz(3)
+
+  @@index([publishedAt, sequence])
+  @@map("outbox_messages")
+}

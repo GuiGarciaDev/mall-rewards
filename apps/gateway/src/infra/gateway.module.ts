@@ -3,12 +3,14 @@ import {
   Inject,
   Injectable,
   Module,
+  type OnApplicationBootstrap,
   type OnApplicationShutdown,
 } from '@nestjs/common';
 import { JwtVerifier, type JwtVerifierOptions } from '@mall/auth';
 import { HealthModule } from '@mall/http';
 import { CircuitBreaker, type Clock } from '@mall/kernel';
 import type { Logger } from '@mall/logger';
+import type { MessagingRuntime } from '@mall/messaging';
 import type { Redis } from 'ioredis';
 import { ForwardRequest } from '../application/forward-request';
 import { ResilientRateLimitCounter } from '../application/resilient-rate-limit-counter';
@@ -17,6 +19,7 @@ import { ProxyController } from './http/proxy.controller';
 import { InMemoryRateLimitCounter } from './memory/in-memory-rate-limit.counter';
 import { TrustedProxies } from './http/trusted-proxies';
 import { RedisRateLimitCounter } from './redis/redis-rate-limit.counter';
+import type { RedisRevocationStore } from './redis/redis-revocation.store';
 import { NodeHttpUpstreamClient } from './upstream/node-http-upstream.client';
 
 export interface GatewayInfrastructure {
@@ -26,15 +29,23 @@ export interface GatewayInfrastructure {
   redis: Redis;
   accessTokenKeys: JwtVerifierOptions['keys'];
   upstreamClient: NodeHttpUpstreamClient;
+  revocations: RedisRevocationStore;
+  messaging: MessagingRuntime;
 }
 
 const INFRASTRUCTURE = Symbol('INFRASTRUCTURE');
 
 @Injectable()
-class ConnectionCloser implements OnApplicationShutdown {
+class Lifecycle implements OnApplicationBootstrap, OnApplicationShutdown {
   constructor(@Inject(INFRASTRUCTURE) private readonly infrastructure: GatewayInfrastructure) {}
 
-  onApplicationShutdown(): void {
+  async onApplicationBootstrap(): Promise<void> {
+    await this.infrastructure.messaging.start();
+  }
+
+  // The consumer writes to Redis, so it finishes before Redis is disconnected.
+  async onApplicationShutdown(): Promise<void> {
+    await this.infrastructure.messaging.stop();
     this.infrastructure.upstreamClient.close();
     this.infrastructure.redis.disconnect();
   }
@@ -43,7 +54,8 @@ class ConnectionCloser implements OnApplicationShutdown {
 @Module({})
 export class GatewayModule {
   static register(infrastructure: GatewayInfrastructure): DynamicModule {
-    const { config, logger, clock, redis, accessTokenKeys, upstreamClient } = infrastructure;
+    const { config, logger, clock, redis, accessTokenKeys, upstreamClient, messaging } =
+      infrastructure;
     const verifier = new JwtVerifier({
       keys: accessTokenKeys,
       issuer: config.jwt.issuer,
@@ -66,6 +78,15 @@ export class GatewayModule {
                   await redis.ping();
                 },
               },
+              {
+                name: 'broker',
+                // Without it revocations stop arriving; tokens still expire on their own.
+                critical: false,
+                check: () =>
+                  messaging.connection.connected
+                    ? Promise.resolve()
+                    : Promise.reject(new Error('not connected to the broker')),
+              },
             ],
           }),
         }),
@@ -73,13 +94,14 @@ export class GatewayModule {
       controllers: [ProxyController],
       providers: [
         { provide: INFRASTRUCTURE, useValue: infrastructure },
-        ConnectionCloser,
+        Lifecycle,
         { provide: TrustedProxies, useValue: new TrustedProxies(config.trustedProxies) },
         {
           provide: ForwardRequest,
           useValue: new ForwardRequest(
             config.forwarding,
             verifier,
+            infrastructure.revocations,
             new ResilientRateLimitCounter(
               new RedisRateLimitCounter(redis),
               new InMemoryRateLimitCounter(clock, config.rateLimitStore.fallback),

@@ -1,3 +1,4 @@
+import { outsideRateLimit } from '@mall/testing';
 import { createRemoteJWKSet, jwtVerify } from 'jose';
 import { createPublicKey, randomInt, randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
@@ -18,11 +19,13 @@ function required(name: string): string {
 }
 
 async function post(base: string, route: string, body: object) {
-  const response = await fetch(`${base}${route}`, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify(body),
-  });
+  const response = await outsideRateLimit(() =>
+    fetch(`${base}${route}`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(body),
+    }),
+  );
   return { status: response.status, body: (await response.json()) as Record<string, string> };
 }
 
@@ -102,11 +105,13 @@ describe('the identity container of the npm run setup stack', () => {
       cpf: generateCpf(randomInt(1, 899_999_999)),
       password: 'e2e-password-1',
     });
-    const login = await fetch(`${baseUrl}/auth/login`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', 'user-agent': 'E2E-Agent/1.0' },
-      body: JSON.stringify({ email, password: 'e2e-password-1' }),
-    });
+    const login = await outsideRateLimit(() =>
+      fetch(`${baseUrl}/auth/login`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'user-agent': 'E2E-Agent/1.0' },
+        body: JSON.stringify({ email, password: 'e2e-password-1' }),
+      }),
+    );
     const { accessToken } = (await login.json()) as { accessToken: string };
 
     const sessions = await fetch(`${baseUrl}/auth/sessions`, {

@@ -11,9 +11,11 @@
   "dependencies": {
     "@mall/auth": "^0.0.0",
     "@mall/config": "^0.0.0",
+    "@mall/contracts": "^0.0.0",
     "@mall/http": "^0.0.0",
     "@mall/kernel": "^0.0.0",
     "@mall/logger": "^0.0.0",
+    "@mall/messaging": "^0.0.0",
     "@nestjs/common": "^11.2.12",
     "@nestjs/core": "^11.2.12",
     "@nestjs/platform-express": "^11.2.12",
@@ -26,6 +28,7 @@
   },
   "devDependencies": {
     "@mall/testing": "^0.0.0",
+    "amqplib": "^2.4.3",
     "jose": "^6.2.19",
     "supertest": "^7.3.2"
   }

@@ -10,6 +10,7 @@ import type {
 import type { WindowUsage } from '../src/domain/rate-limit';
 
 export { InMemoryRateLimitCounter } from '../src/infra/memory/in-memory-rate-limit.counter';
+export { InMemoryRevocationStore } from '../src/infra/memory/in-memory-revocation.store';
 
 export class FakeTokenVerifier implements AccessTokenVerifier {
   private readonly users = new Map<string, VerifiedUser>();

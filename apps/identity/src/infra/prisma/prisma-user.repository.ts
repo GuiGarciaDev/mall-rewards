@@ -1,3 +1,5 @@
+import type { Outgoing } from '@mall/contracts';
+import type { EventOutboxWriter } from '@mall/messaging';
 import { UserAlreadyExistsError } from '../../application/errors';
 import type { UserRepository } from '../../application/ports';
 import { Cpf } from '../../domain/cpf';
@@ -8,21 +10,27 @@ import { Prisma, type PrismaClient, type User as UserRow } from './generated/cli
 const UNIQUE_CONSTRAINT_VIOLATION = 'P2002';
 
 export class PrismaUserRepository implements UserRepository {
-  constructor(private readonly prisma: PrismaClient) {}
+  constructor(
+    private readonly prisma: PrismaClient,
+    private readonly events: EventOutboxWriter,
+  ) {}
 
-  async add(user: User): Promise<void> {
+  async add(user: User, events: readonly Outgoing[]): Promise<void> {
     const props = user.toProps();
     try {
-      await this.prisma.user.create({
-        data: {
-          id: props.id,
-          name: props.name,
-          email: props.email.value,
-          cpf: props.cpf?.value ?? null,
-          passwordHash: props.passwordHash,
-          role: props.role,
-          createdAt: props.createdAt,
-        },
+      await this.prisma.$transaction(async (transaction) => {
+        await transaction.user.create({
+          data: {
+            id: props.id,
+            name: props.name,
+            email: props.email.value,
+            cpf: props.cpf?.value ?? null,
+            passwordHash: props.passwordHash,
+            role: props.role,
+            createdAt: props.createdAt,
+          },
+        });
+        await this.events.add(transaction, events);
       });
     } catch (error) {
       if (

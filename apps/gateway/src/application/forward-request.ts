@@ -1,5 +1,6 @@
 import { CircuitBreaker, type CircuitBreakerSettings, type Clock } from '@mall/kernel';
 import { bucketsFor, decide, type RateLimitPolicy } from '../domain/rate-limit';
+import { isRevoked, type Revocations } from '../domain/revocation';
 import { hasUnsafeSegment, resolveRoute, type ServiceName } from '../domain/routes';
 import {
   CircuitOpenError,
@@ -14,6 +15,7 @@ import type {
   GatewayRequest,
   Headers,
   RateLimitCounter,
+  RevocationStore,
   UpstreamClient,
   UpstreamResponse,
   VerifiedUser,
@@ -35,6 +37,7 @@ export class ForwardRequest {
   constructor(
     private readonly settings: ForwardingSettings,
     private readonly tokens: AccessTokenVerifier,
+    private readonly revocations: RevocationStore,
     private readonly rateLimits: RateLimitCounter,
     private readonly upstream: UpstreamClient,
     private readonly clock: Clock,
@@ -96,10 +99,27 @@ export class ForwardRequest {
     if (token === undefined) {
       throw new UnauthenticatedError('A bearer access token is required.');
     }
+    let user: VerifiedUser;
     try {
-      return await this.tokens.verify(token);
+      user = await this.tokens.verify(token);
     } catch {
       throw new UnauthenticatedError('The access token is invalid or expired.');
+    }
+    const revocations = await this.revocationsOf(user);
+    if (revocations !== null && isRevoked({ userId: user.id, ...user }, revocations)) {
+      throw new UnauthenticatedError('The access token was revoked.');
+    }
+    return user;
+  }
+
+  // Fails open, like the rate limit: without the denylist a revoked token works until it expires,
+  // at most one token lifetime, which is how every token behaved before revocations were relayed.
+  private async revocationsOf(user: VerifiedUser): Promise<Revocations | null> {
+    try {
+      return await this.revocations.find(user.id, user.sessionId);
+    } catch (error) {
+      this.log.warn({ err: error }, 'revocation list unavailable, token accepted');
+      return null;
     }
   }
 

@@ -101,7 +101,10 @@ export const AUDIENCE = 'mall-rewards';
 
 export interface TokenFactory {
   jwks: { keys: object[] };
-  sign(userId: string, options?: { expiresInSeconds?: number; issuedAt?: Date }): Promise<string>;
+  sign(
+    userId: string,
+    options?: { expiresInSeconds?: number; issuedAt?: Date; sessionId?: string },
+  ): Promise<string>;
 }
 
 export async function createTokenFactory(kid = 'test-key'): Promise<TokenFactory> {
@@ -111,7 +114,10 @@ export async function createTokenFactory(kid = 'test-key'): Promise<TokenFactory
     jwks: { keys: [jwk] },
     sign: (userId, options = {}) => {
       const issuedAt = Math.floor((options.issuedAt ?? new Date()).getTime() / 1000);
-      return new SignJWT({ role: 'CUSTOMER' })
+      return new SignJWT({
+        role: 'CUSTOMER',
+        ...(options.sessionId === undefined ? {} : { sid: options.sessionId }),
+      })
         .setProtectedHeader({ alg: 'RS256', kid })
         .setSubject(userId)
         .setIssuer(ISSUER)
@@ -147,8 +153,11 @@ export async function connectRedis(
   return redis;
 }
 
+/** Nothing listens there: the gateway runs without revocations, as when the broker is away. */
+export const NO_BROKER_URL = 'amqp://guest:guest@127.0.0.1:1';
+
 export function testConfig(env: Record<string, string>): GatewayConfig {
-  return loadGatewayConfig({ LOG_LEVEL: 'silent', ...env });
+  return loadGatewayConfig({ LOG_LEVEL: 'silent', GATEWAY_RABBITMQ_URL: NO_BROKER_URL, ...env });
 }
 
 export async function startGateway(

@@ -1,5 +1,9 @@
 import { buildKey } from '../../test/invoice-keys';
-import { InvalidStatusTransitionError, ReviewReasonRequiredError } from './errors';
+import {
+  InvalidStatusTransitionError,
+  ReviewApprovalIncompleteError,
+  ReviewReasonRequiredError,
+} from './errors';
 import { InvoiceKey } from './invoice-key';
 import { InvoiceReference } from './invoice-reference';
 import { Money } from './money';
@@ -24,7 +28,11 @@ const DECISIONS: Record<Exclude<PurchaseStatus, 'PENDING'>, ValidationDecision> 
     issuedAt: ISSUED_AT,
   },
   REJECTED: { outcome: 'REJECTED', reason: RejectionReason.CPF_MISMATCH },
-  UNDER_REVIEW: { outcome: 'UNDER_REVIEW', reason: ReviewReason.STORE_NOT_REGISTERED },
+  UNDER_REVIEW: {
+    outcome: 'UNDER_REVIEW',
+    reason: ReviewReason.VALIDATION_WINDOW_EXPIRED,
+    invoice: null,
+  },
   VALIDATION_DELAYED: { outcome: 'VALIDATION_DELAYED', reason: DelayReason.SEFAZ_UNAVAILABLE },
 };
 
@@ -142,7 +150,7 @@ describe('Purchase', () => {
 
   it.each([
     ['REJECTED', RejectionReason.CPF_MISMATCH],
-    ['UNDER_REVIEW', ReviewReason.STORE_NOT_REGISTERED],
+    ['UNDER_REVIEW', ReviewReason.VALIDATION_WINDOW_EXPIRED],
     ['VALIDATION_DELAYED', DelayReason.SEFAZ_UNAVAILABLE],
   ] as const)('FR-PU06: moving to %s records the reason', (status, reason) => {
     const purchase = purchaseIn(PurchaseStatus.PENDING);
@@ -154,6 +162,56 @@ describe('Purchase', () => {
     expect(purchase.storeId).toBeNull();
     expect(purchase.amount).toBeNull();
     expect(purchase.issuedAt).toBeNull();
+  });
+
+  it('FR-PU07: a review keeps the amount and issue time SEFAZ reported', () => {
+    const purchase = purchaseIn(PurchaseStatus.PENDING);
+
+    purchase.applyValidation(
+      {
+        outcome: 'UNDER_REVIEW',
+        reason: ReviewReason.STORE_NOT_REGISTERED,
+        invoice: { amount: Money.fromCents(9_900), issuedAt: ISSUED_AT },
+      },
+      LATER,
+    );
+
+    expect(purchase.toProps()).toMatchObject({
+      status: PurchaseStatus.UNDER_REVIEW,
+      statusReason: ReviewReason.STORE_NOT_REGISTERED,
+      storeId: null,
+      amount: Money.fromCents(9_900),
+      issuedAt: ISSUED_AT,
+      updatedAt: LATER,
+    });
+  });
+
+  describe('what the validation worker may decide', () => {
+    it.each([
+      [PurchaseStatus.PENDING, true],
+      [PurchaseStatus.VALIDATION_DELAYED, true],
+      [PurchaseStatus.UNDER_REVIEW, false],
+      [PurchaseStatus.APPROVED, false],
+      [PurchaseStatus.REJECTED, false],
+    ])('FR-PU04: a purchase in %s awaits validation: %s', (status, expected) => {
+      expect(purchaseIn(status).awaitsValidation).toBe(expected);
+    });
+
+    it('FR-PU15: only a review caused by the expired window, not yet decided, awaits revalidation', () => {
+      const expired = { statusReason: ReviewReason.VALIDATION_WINDOW_EXPIRED };
+      const review = { reviewerId: 'admin-1', reason: 'checked', reviewedAt: LATER };
+
+      expect(purchaseIn(PurchaseStatus.UNDER_REVIEW, expired).awaitsRevalidation).toBe(true);
+      expect(
+        purchaseIn(PurchaseStatus.UNDER_REVIEW, { ...expired, review }).awaitsRevalidation,
+      ).toBe(false);
+      expect(
+        purchaseIn(PurchaseStatus.UNDER_REVIEW, {
+          statusReason: ReviewReason.STORE_NOT_REGISTERED,
+        }).awaitsRevalidation,
+      ).toBe(false);
+      expect(purchaseIn(PurchaseStatus.REJECTED, expired).awaitsRevalidation).toBe(false);
+    });
   });
 
   describe('review', () => {
@@ -170,6 +228,8 @@ describe('Purchase', () => {
           reason: '  Store confirmed  ',
           reviewerId: 'admin-1',
           now: LATER,
+          storeId: 'store-1',
+          amount: Money.fromCents(1_000),
         });
 
         expect(purchase.status).toBe(status);
@@ -196,6 +256,72 @@ describe('Purchase', () => {
       }).toThrow(new InvalidStatusTransitionError(from, to));
       expect(purchase.status).toBe(from);
       expect(purchase.review).toBeNull();
+    });
+
+    it('FR-PU09: an approval records the store and the amount the reviewer gave', () => {
+      const purchase = purchaseIn(PurchaseStatus.UNDER_REVIEW);
+
+      purchase.resolveReview({
+        approved: true,
+        reason: 'Invoice checked by hand',
+        reviewerId: 'admin-1',
+        now: LATER,
+        storeId: 'store-1',
+        amount: Money.fromCents(1_000),
+      });
+
+      expect(purchase.storeId).toBe('store-1');
+      expect(purchase.amount).toEqual(Money.fromCents(1_000));
+    });
+
+    it('FR-PU09: the amount SEFAZ reported wins over the one the reviewer gave', () => {
+      const purchase = purchaseIn(PurchaseStatus.UNDER_REVIEW, { amount: Money.fromCents(9_900) });
+
+      purchase.resolveReview({
+        approved: true,
+        reason: 'Store registered now',
+        reviewerId: 'admin-1',
+        now: LATER,
+        storeId: 'store-1',
+        amount: Money.fromCents(1),
+      });
+
+      expect(purchase.amount).toEqual(Money.fromCents(9_900));
+    });
+
+    it.each([
+      ['no store', { storeId: null, amount: Money.fromCents(1_000) }],
+      ['no amount', { storeId: 'store-1', amount: null }],
+      ['neither', {}],
+    ])('FR-PU09: an approval with %s is refused', (_case, missing) => {
+      const purchase = purchaseIn(PurchaseStatus.UNDER_REVIEW);
+
+      expect(() => {
+        purchase.resolveReview({
+          approved: true,
+          reason: 'ok',
+          reviewerId: 'admin-1',
+          now: LATER,
+          ...missing,
+        });
+      }).toThrow(ReviewApprovalIncompleteError);
+      expect(purchase.status).toBe(PurchaseStatus.UNDER_REVIEW);
+      expect(purchase.review).toBeNull();
+    });
+
+    it('FR-PU09: a rejection needs neither store nor amount and keeps them empty', () => {
+      const purchase = purchaseIn(PurchaseStatus.UNDER_REVIEW);
+
+      purchase.resolveReview({
+        approved: false,
+        reason: 'Not ours',
+        reviewerId: 'admin-1',
+        now: LATER,
+        storeId: 'store-1',
+      });
+
+      expect(purchase.status).toBe(PurchaseStatus.REJECTED);
+      expect(purchase.storeId).toBeNull();
     });
 
     it.each(['', '   '])('FR-PU09: a review needs a reason ("%s" is refused)', (reason) => {

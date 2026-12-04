@@ -1,7 +1,11 @@
-import { InvalidStatusTransitionError, ReviewReasonRequiredError } from './errors';
+import {
+  InvalidStatusTransitionError,
+  ReviewApprovalIncompleteError,
+  ReviewReasonRequiredError,
+} from './errors';
 import type { InvoiceReference } from './invoice-reference';
 import type { Money } from './money';
-import type { ValidationDecision } from './validation-policy';
+import { ReviewReason, type ValidationDecision } from './validation-policy';
 
 export enum PurchaseStatus {
   PENDING = 'PENDING',
@@ -126,6 +130,26 @@ export class Purchase {
     return this.props.updatedAt;
   }
 
+  /** Still waiting for SEFAZ: the validation worker decides it. */
+  get awaitsValidation(): boolean {
+    return (
+      this.props.status === PurchaseStatus.PENDING ||
+      this.props.status === PurchaseStatus.VALIDATION_DELAYED
+    );
+  }
+
+  /**
+   * FR-PU15: sent to review only because SEFAZ stayed away for the whole window, and not reviewed
+   * yet. Reprocessing its message from the DLQ asks SEFAZ again.
+   */
+  get awaitsRevalidation(): boolean {
+    return (
+      this.props.status === PurchaseStatus.UNDER_REVIEW &&
+      this.props.statusReason === ReviewReason.VALIDATION_WINDOW_EXPIRED &&
+      this.props.review === null
+    );
+  }
+
   applyValidation(decision: ValidationDecision, now: Date): void {
     const target = PurchaseStatus[decision.outcome];
     this.assertCanMoveTo(target);
@@ -141,10 +165,30 @@ export class Purchase {
       };
       return;
     }
-    this.props = { ...this.props, status: target, statusReason: decision.reason, updatedAt: now };
+    const invoice = decision.outcome === 'UNDER_REVIEW' ? decision.invoice : null;
+    this.props = {
+      ...this.props,
+      status: target,
+      statusReason: decision.reason,
+      amount: invoice?.amount ?? this.props.amount,
+      issuedAt: invoice?.issuedAt ?? this.props.issuedAt,
+      updatedAt: now,
+    };
   }
 
-  resolveReview(input: { approved: boolean; reason: string; reviewerId: string; now: Date }): void {
+  /**
+   * FR-PU09. An approval needs the store and the amount: the store is the one the reviewer found
+   * for the CNPJ of the key, and the amount is the one SEFAZ reported, when it reported one, or
+   * else the one the reviewer read on the invoice.
+   */
+  resolveReview(input: {
+    approved: boolean;
+    reason: string;
+    reviewerId: string;
+    now: Date;
+    storeId?: string | null;
+    amount?: Money | null;
+  }): void {
     if (this.props.status !== PurchaseStatus.UNDER_REVIEW) {
       throw new InvalidStatusTransitionError(
         this.props.status,
@@ -155,8 +199,14 @@ export class Purchase {
     if (reason === '') {
       throw new ReviewReasonRequiredError();
     }
+    const storeId = input.storeId ?? null;
+    const amount = this.props.amount ?? input.amount ?? null;
+    if (input.approved && (storeId === null || amount === null)) {
+      throw new ReviewApprovalIncompleteError();
+    }
     this.props = {
       ...this.props,
+      ...(input.approved ? { storeId, amount } : {}),
       status: input.approved ? PurchaseStatus.APPROVED : PurchaseStatus.REJECTED,
       statusReason: reason,
       review: { reviewerId: input.reviewerId, reason, reviewedAt: input.now },

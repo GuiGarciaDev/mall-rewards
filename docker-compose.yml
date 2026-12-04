@@ -106,7 +106,7 @@ services:
     networks:
       - backend
 
-  # One-off jobs, as a deployment runs them: identity starts only after both exit 0.
+  # One-off jobs, as a deployment runs them: each service starts only after its jobs exit 0.
   identity-migrate:
     build:
       context: .
@@ -147,6 +147,7 @@ services:
     environment:
       IDENTITY_DATABASE_URL: postgresql://identity:${IDENTITY_DB_PASSWORD}@postgres:5432/identity
       IDENTITY_REDIS_URL: redis://:${IDENTITY_REDIS_PASSWORD}@redis-identity:6379
+      IDENTITY_RABBITMQ_URL: amqp://${RABBITMQ_USER}:${RABBITMQ_PASSWORD}@rabbitmq:5672
       IDENTITY_JWT_PRIVATE_KEY: ${IDENTITY_JWT_PRIVATE_KEY:?run npm run setup to generate the signing key}
       IDENTITY_JWT_NEXT_PRIVATE_KEY: ${IDENTITY_JWT_NEXT_PRIVATE_KEY:-}
       IDENTITY_JWT_RETIRED_PUBLIC_KEYS: ${IDENTITY_JWT_RETIRED_PUBLIC_KEYS:-}
@@ -158,6 +159,65 @@ services:
         condition: service_completed_successfully
       redis-identity:
         condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    networks:
+      - backend
+
+  purchases-migrate:
+    build:
+      context: .
+      dockerfile: apps/purchases/Dockerfile
+      target: migrate
+    image: mall-rewards/purchases-migrate:local
+    environment:
+      PURCHASES_DATABASE_URL: postgresql://purchases:${PURCHASES_DB_PASSWORD}@postgres:5432/purchases
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - backend
+
+  # Registers the store of the fake-sefaz seed, so its invoices can be approved out of the box.
+  purchases-seed:
+    build:
+      context: .
+      dockerfile: apps/purchases/Dockerfile
+    image: mall-rewards/purchases:local
+    command: ['node', 'apps/purchases/dist/seed.js']
+    environment:
+      PURCHASES_DATABASE_URL: postgresql://purchases:${PURCHASES_DB_PASSWORD}@postgres:5432/purchases
+    depends_on:
+      purchases-migrate:
+        condition: service_completed_successfully
+    networks:
+      - backend
+
+  # The HTTP API, the validation worker and the outbox relay.
+  purchases:
+    build:
+      context: .
+      dockerfile: apps/purchases/Dockerfile
+    image: mall-rewards/purchases:local
+    environment:
+      PURCHASES_DATABASE_URL: postgresql://purchases:${PURCHASES_DB_PASSWORD}@postgres:5432/purchases
+      PURCHASES_RABBITMQ_URL: amqp://${RABBITMQ_USER}:${RABBITMQ_PASSWORD}@rabbitmq:5672
+      PURCHASES_JWKS_URL: http://identity:3001/.well-known/jwks.json
+      SEFAZ_URL: http://fake-sefaz:3100
+      VALIDATION_RETRY_INTERVAL_MS: ${VALIDATION_RETRY_INTERVAL_MS}
+      VALIDATION_RETRY_WINDOW_MS: ${VALIDATION_RETRY_WINDOW_MS}
+      JWT_ISSUER: ${JWT_ISSUER}
+      JWT_AUDIENCE: ${JWT_AUDIENCE}
+      LOG_LEVEL: ${LOG_LEVEL}
+    depends_on:
+      purchases-seed:
+        condition: service_completed_successfully
+      identity:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+      fake-sefaz:
+        condition: service_healthy
     networks:
       - backend
 
@@ -168,7 +228,9 @@ services:
     image: mall-rewards/gateway:local
     environment:
       GATEWAY_REDIS_URL: redis://:${GATEWAY_REDIS_PASSWORD}@redis-gateway:6379
+      GATEWAY_RABBITMQ_URL: amqp://${RABBITMQ_USER}:${RABBITMQ_PASSWORD}@rabbitmq:5672
       IDENTITY_URL: http://identity:3001
+      PURCHASES_URL: http://purchases:3002
       JWT_ISSUER: ${JWT_ISSUER}
       JWT_AUDIENCE: ${JWT_AUDIENCE}
       GATEWAY_CORS_ORIGINS: ${GATEWAY_CORS_ORIGINS}
@@ -179,7 +241,11 @@ services:
     depends_on:
       identity:
         condition: service_healthy
+      purchases:
+        condition: service_healthy
       redis-gateway:
+        condition: service_healthy
+      rabbitmq:
         condition: service_healthy
     networks:
       - edge

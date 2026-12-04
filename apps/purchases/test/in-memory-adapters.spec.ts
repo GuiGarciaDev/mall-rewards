@@ -4,6 +4,13 @@ import { InvoiceKey } from '../src/domain/invoice-key';
 import { Money } from '../src/domain/money';
 import { InMemoryInvoiceValidator } from '../src/infra/memory/in-memory-invoice.validator';
 import { invoiceValidatorContract } from './contracts/invoice-validator.contract';
+import { purchaseRepositoryContract } from './contracts/purchase-repository.contract';
+import { storeRepositoryContract } from './contracts/store-repository.contract';
+import {
+  InMemoryCustomerDirectory,
+  InMemoryPurchaseRepository,
+  InMemoryStoreRepository,
+} from './fakes';
 
 describe('InMemoryInvoiceValidator', () => {
   invoiceValidatorContract(() => {
@@ -39,5 +46,40 @@ describe('InMemoryInvoiceValidator', () => {
 
     expect(down).toEqual({ status: 'unavailable' });
     expect(up.status).toBe('found');
+  });
+});
+
+purchaseRepositoryContract('InMemoryPurchaseRepository', () => {
+  const repository = new InMemoryPurchaseRepository();
+  return Promise.resolve({
+    repository: () => repository,
+    sent: () =>
+      Promise.resolve(
+        repository.sent.map((sent) => {
+          if ('type' in sent) {
+            return {
+              purchaseId: (sent.payload as { purchaseId: string }).purchaseId,
+              route: sent.type,
+            };
+          }
+          return {
+            purchaseId: sent.purchaseId,
+            route:
+              sent.kind === 'retry'
+                ? `retry:${String(sent.afterMs)}`
+                : `dead-letter:${sent.reason}`,
+          };
+        }),
+      ),
+  });
+});
+
+storeRepositoryContract('in-memory stores', () => {
+  const stores = new InMemoryStoreRepository();
+  const customers = new InMemoryCustomerDirectory();
+  return Promise.resolve({
+    stores: () => stores,
+    customers: () => customers,
+    sent: () => Promise.resolve(stores.events.map((event) => event.contract.type)),
   });
 });

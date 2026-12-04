@@ -4,6 +4,9 @@ import {
   InvalidInvoiceKeyError,
   InvalidQrCodeError,
   InvalidStatusTransitionError,
+  InvalidStoreCategoryError,
+  InvalidStoreNameError,
+  ReviewApprovalIncompleteError,
   ReviewReasonRequiredError,
 } from './errors';
 
@@ -39,6 +42,24 @@ describe('domain errors', () => {
       'ReviewReasonRequiredError',
       'REVIEW_REASON_REQUIRED',
       'A review decision needs a reason.',
+    ],
+    [
+      new ReviewApprovalIncompleteError(),
+      'ReviewApprovalIncompleteError',
+      'REVIEW_APPROVAL_INCOMPLETE',
+      'An approval needs a registered store and the amount of the invoice.',
+    ],
+    [
+      new InvalidStoreNameError(),
+      'InvalidStoreNameError',
+      'INVALID_STORE_NAME',
+      'The store name must have 1 to 120 characters.',
+    ],
+    [
+      new InvalidStoreCategoryError('PETS'),
+      'InvalidStoreCategoryError',
+      'INVALID_STORE_CATEGORY',
+      'The store category PETS does not exist.',
     ],
   ])('NFR-G20: %s carries a stable code and message', (error, name, code, message) => {
     expect({ name: error.name, code: error.code, message: error.message }).toEqual({

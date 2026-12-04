@@ -468,7 +468,10 @@ describe('gateway against real upstreams and Redis', () => {
       expect(statuses).toEqual([...Array.from({ length: 10 }, () => 200), 429]);
       expect(identity.received).toHaveLength(10);
       expect(ready.status).toBe(200);
-      expect(await ready.json()).toEqual({ status: 'degraded', checks: { redis: 'down' } });
+      expect(await ready.json()).toEqual({
+        status: 'degraded',
+        checks: { redis: 'down', broker: 'down' },
+      });
     });
 
     it('NFR-GW07: with Redis hanging, stops waiting on it once the breaker opens, and counts in Redis again when it is back', async () => {
@@ -583,12 +586,16 @@ describe('gateway against real upstreams and Redis', () => {
       expect(identity.received).toHaveLength(1);
     });
 
-    it('NFR-G18: reports itself live and ready with Redis up', async () => {
+    it('NFR-G18: reports itself live and ready with Redis up, the broker being away only degrading it', async () => {
       const live = await fetch(`${gateway.url}/health/live`);
       const ready = await fetch(`${gateway.url}/health/ready`);
 
       expect(live.status).toBe(200);
-      expect(await ready.json()).toEqual({ status: 'ok', checks: { redis: 'up' } });
+      expect(ready.status).toBe(200);
+      expect(await ready.json()).toEqual({
+        status: 'degraded',
+        checks: { redis: 'up', broker: 'down' },
+      });
     });
   });
 });

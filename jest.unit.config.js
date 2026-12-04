@@ -20,6 +20,8 @@ module.exports = createJestConfig('unit', {
     '!apps/*/src/revoke-all-sessions.ts',
     // Adapters are tested against real infrastructure by the integration tests.
     '!apps/*/src/infra/**',
+    // The broker and outbox adapters of libs/messaging, run against RabbitMQ and Postgres there.
+    '!libs/messaging/src/{amqp-consumer,connection,postgres-outbox,publisher,runtime,topology}.ts',
   ],
   coverageReporters: ['text-summary', 'lcov'],
   coverageThreshold: {
@@ -29,6 +31,8 @@ module.exports = createJestConfig('unit', {
     './apps/gateway/src/domain/': { branches: 90, functions: 90, lines: 90, statements: 90 },
     './apps/gateway/src/application/': { branches: 90, functions: 90, lines: 90, statements: 90 },
     './apps/purchases/src/domain/': { branches: 90, functions: 90, lines: 90, statements: 90 },
+    './apps/purchases/src/application/': { branches: 90, functions: 90, lines: 90, statements: 90 },
+    './libs/contracts/src/': { branches: 90, functions: 90, lines: 90, statements: 90 },
     './apps/fake-sefaz/src/domain/': { branches: 90, functions: 90, lines: 90, statements: 90 },
   },
 });

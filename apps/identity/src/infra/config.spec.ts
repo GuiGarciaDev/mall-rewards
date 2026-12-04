@@ -16,6 +16,7 @@ const pem = '-----BEGIN PRIVATE KEY-----\nMIIB\n-----END PRIVATE KEY-----\n';
 const required = {
   IDENTITY_DATABASE_URL: 'postgresql://identity:secret@127.0.0.1:5432/identity',
   IDENTITY_REDIS_URL: 'redis://:secret@127.0.0.1:6379',
+  IDENTITY_RABBITMQ_URL: 'amqp://mall:secret@127.0.0.1:5672',
   IDENTITY_JWT_PRIVATE_KEY: Buffer.from(pem).toString('base64'),
 };
 
@@ -25,6 +26,8 @@ describe('loadIdentityConfig', () => {
       port: 3001,
       databaseUrl: required.IDENTITY_DATABASE_URL,
       redisUrl: required.IDENTITY_REDIS_URL,
+      rabbitmqUrl: required.IDENTITY_RABBITMQ_URL,
+      outboxRelayIntervalMs: 1_000,
       logLevel: 'info',
       jwt: {
         privateKeyPem: pem,
@@ -47,11 +50,13 @@ describe('loadIdentityConfig', () => {
       ACCESS_TOKEN_TTL_SECONDS: '60',
       REFRESH_TOKEN_TTL_SECONDS: '120',
       SESSION_MAX_LIFETIME_SECONDS: '3600',
+      OUTBOX_RELAY_INTERVAL_MS: '250',
       LOG_LEVEL: 'debug',
     });
 
     expect(config).toMatchObject({
       port: 4000,
+      outboxRelayIntervalMs: 250,
       logLevel: 'debug',
       jwt: { issuer: 'issuer', audience: 'audience', accessTokenTtlSeconds: 60 },
       session: { refreshTokenTtlMs: 120_000, maxLifetimeMs: 3_600_000 },
@@ -97,13 +102,15 @@ describe('loadIdentityConfig', () => {
   it('NFR-G14: fails fast naming every missing variable', () => {
     expect(() => loadIdentityConfig({})).toThrow(ConfigValidationError);
     expect(() => loadIdentityConfig({})).toThrow(
-      /IDENTITY_DATABASE_URL[\s\S]*IDENTITY_REDIS_URL[\s\S]*IDENTITY_JWT_PRIVATE_KEY/,
+      /IDENTITY_DATABASE_URL[\s\S]*IDENTITY_REDIS_URL[\s\S]*IDENTITY_RABBITMQ_URL[\s\S]*IDENTITY_JWT_PRIVATE_KEY/,
     );
   });
 
   it.each([
     ['a non-Postgres database URL', { IDENTITY_DATABASE_URL: 'mysql://127.0.0.1/identity' }],
     ['a non-Redis cache URL', { IDENTITY_REDIS_URL: 'http://127.0.0.1:6379' }],
+    ['a non-AMQP broker URL', { IDENTITY_RABBITMQ_URL: 'http://127.0.0.1:5672' }],
+    ['a zero outbox relay interval', { OUTBOX_RELAY_INTERVAL_MS: '0' }],
     ['port 0', { IDENTITY_PORT: '0' }],
     ['port 65536', { IDENTITY_PORT: '65536' }],
     ['a zero token TTL', { ACCESS_TOKEN_TTL_SECONDS: '0' }],
@@ -128,6 +135,7 @@ describe('loadIdentityConfig', () => {
         IDENTITY_PORT: '1',
         IDENTITY_REDIS_URL: 'rediss://cache:6380',
         IDENTITY_DATABASE_URL: 'postgres://db/identity',
+        IDENTITY_RABBITMQ_URL: 'amqps://broker:5671',
       }).port,
     ).toBe(1);
     expect(loadIdentityConfig({ ...required, IDENTITY_PORT: '65535' }).port).toBe(65_535);
