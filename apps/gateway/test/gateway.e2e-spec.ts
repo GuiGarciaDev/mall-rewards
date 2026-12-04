@@ -1,4 +1,4 @@
-import { eventually } from '@mall/testing';
+import { eventually, outsideRateLimit } from '@mall/testing';
 import { createRemoteJWKSet, jwtVerify } from 'jose';
 import { spawnSync } from 'node:child_process';
 import { randomInt, randomUUID } from 'node:crypto';
@@ -21,11 +21,13 @@ function required(name: string): string {
 const gateway = `https://127.0.0.1:${required('EDGE_HTTPS_PUBLISHED_PORT')}`;
 
 async function post(route: string, body: object) {
-  const response = await fetch(`${gateway}${route}`, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify(body),
-  });
+  const response = await outsideRateLimit(() =>
+    fetch(`${gateway}${route}`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(body),
+    }),
+  );
   const text = await response.text();
   return {
     status: response.status,

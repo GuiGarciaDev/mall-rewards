@@ -1,3 +1,4 @@
+import { outsideRateLimit } from '@mall/testing';
 import { decodeProtectedHeader } from 'jose';
 import { spawnSync } from 'node:child_process';
 import { randomInt, randomUUID } from 'node:crypto';
@@ -54,11 +55,13 @@ async function registerCustomer(): Promise<string> {
 }
 
 async function tokensOf(email: string): Promise<{ accessToken: string; refreshToken: string }> {
-  const response = await fetch(`${api}/auth/login`, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ email, password: 'e2e-password-1' }),
-  });
+  const response = await outsideRateLimit(() =>
+    fetch(`${api}/auth/login`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ email, password: 'e2e-password-1' }),
+    }),
+  );
   return (await response.json()) as { accessToken: string; refreshToken: string };
 }
 

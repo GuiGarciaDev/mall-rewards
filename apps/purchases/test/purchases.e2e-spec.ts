@@ -1,4 +1,4 @@
-import { eventually } from '@mall/testing';
+import { eventually, outsideRateLimit } from '@mall/testing';
 import { spawnSync } from 'node:child_process';
 import { randomInt, randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
@@ -29,14 +29,16 @@ function registerInvoiceInFakeSefaz(invoice: object): void {
 }
 
 async function call(route: string, init: { method?: string; token?: string; body?: object } = {}) {
-  const response = await fetch(`${gateway}${route}`, {
-    method: init.method ?? 'GET',
-    headers: {
-      'content-type': 'application/json',
-      ...(init.token === undefined ? {} : { authorization: `Bearer ${init.token}` }),
-    },
-    ...(init.body === undefined ? {} : { body: JSON.stringify(init.body) }),
-  });
+  const response = await outsideRateLimit(() =>
+    fetch(`${gateway}${route}`, {
+      method: init.method ?? 'GET',
+      headers: {
+        'content-type': 'application/json',
+        ...(init.token === undefined ? {} : { authorization: `Bearer ${init.token}` }),
+      },
+      ...(init.body === undefined ? {} : { body: JSON.stringify(init.body) }),
+    }),
+  );
   return { status: response.status, body: (await response.json()) as Record<string, unknown> };
 }
 
