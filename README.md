@@ -25,7 +25,7 @@ Prerequisites: Node.js 26, npm 11 and Docker.
 
 ```bash
 npm install
-npm run setup           # signing keys and local CA, then the stack: infrastructure, jobs, identity, gateway and edge
+npm run setup           # signing keys and local CA, then the stack: infrastructure, migrate and seed jobs, identity, purchases, fake-sefaz, gateway and edge
 npm test
 curl --cacert keys/edge/ca.crt https://127.0.0.1:8443/.well-known/jwks.json   # through the edge proxy and the gateway
 ```
@@ -42,3 +42,5 @@ curl --cacert keys/edge/ca.crt https://127.0.0.1:8443/.well-known/jwks.json   # 
   - [Phase 02 — Gateway](docs/phases/phase-02-gateway/README.md)
   - [Phase 02A — Edge and network hardening](docs/phases/phase-02a-edge-hardening/README.md)
   - [Phase 02B — Sessions and signing keys](docs/phases/phase-02b-sessions-and-keys/README.md)
+  - [Phase 03 — Purchases domain and Fake SEFAZ](docs/phases/phase-03-purchases-domain/README.md)
+  - [Phase 04 — Messaging, the Purchases service and session revocation](docs/phases/phase-04-messaging-and-purchases/README.md)
