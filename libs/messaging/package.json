@@ -1,0 +1,24 @@
+{
+  "name": "@mall/messaging",
+  "version": "0.0.0",
+  "private": true,
+  "description": "RabbitMQ messaging: reconnecting connection, topology, confirmed publishing, consumers with retry and dead-lettering, and the transactional outbox",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "scripts": {
+    "build": "tsc -b tsconfig.build.json"
+  },
+  "files": [
+    "dist"
+  ],
+  "dependencies": {
+    "@mall/contracts": "^0.0.0",
+    "@mall/kernel": "^0.0.0",
+    "@mall/logger": "^0.0.0",
+    "amqplib": "^2.4.3"
+  },
+  "devDependencies": {
+    "@mall/testing": "^0.0.0",
+    "pg": "^8.23.1"
+  }
+}

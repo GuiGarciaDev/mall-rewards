@@ -47,15 +47,22 @@ export enum DelayReason {
   CONTINGENCY_INVOICE_NOT_YET_AVAILABLE = 'CONTINGENCY_INVOICE_NOT_YET_AVAILABLE',
 }
 
+/** What SEFAZ said about an invoice sent to review, so the reviewer need not look it up again. */
+export interface InvoiceFacts {
+  amount: Money;
+  issuedAt: Date;
+}
+
 export type ValidationDecision =
   | { outcome: 'APPROVED'; storeId: string; amount: Money; issuedAt: Date }
   | { outcome: 'REJECTED'; reason: RejectionReason }
-  | { outcome: 'UNDER_REVIEW'; reason: ReviewReason }
+  | { outcome: 'UNDER_REVIEW'; reason: ReviewReason; invoice: InvoiceFacts | null }
   | { outcome: 'VALIDATION_DELAYED'; reason: DelayReason };
 
 export interface ValidationInput {
   reference: InvoiceReference;
-  customerCpf: string;
+  // Null for a user registered without a CPF: an invoice that names a buyer then never matches.
+  customerCpf: string | null;
   submittedAt: Date;
   lookup: InvoiceLookup;
   store: StoreSnapshot | null;
@@ -82,8 +89,9 @@ export class ValidationPolicy {
   }
 
   private decideFound(input: ValidationInput, invoice: SefazInvoice): ValidationDecision {
+    const facts: InvoiceFacts = { amount: invoice.total, issuedAt: invoice.issuedAt };
     if (!invoice.cnpj.equals(input.reference.key.issuerCnpj)) {
-      return { outcome: 'UNDER_REVIEW', reason: ReviewReason.ISSUER_MISMATCH };
+      return { outcome: 'UNDER_REVIEW', reason: ReviewReason.ISSUER_MISMATCH, invoice: facts };
     }
     // Measured from the submission, so a SEFAZ outage never costs the customer the purchase.
     if (input.submittedAt.getTime() - invoice.issuedAt.getTime() > APPROVAL_WINDOW_MS) {
@@ -93,10 +101,10 @@ export class ValidationPolicy {
       return { outcome: 'REJECTED', reason: RejectionReason.CPF_MISMATCH };
     }
     if (input.store === null) {
-      return { outcome: 'UNDER_REVIEW', reason: ReviewReason.STORE_NOT_REGISTERED };
+      return { outcome: 'UNDER_REVIEW', reason: ReviewReason.STORE_NOT_REGISTERED, invoice: facts };
     }
     if (!input.store.active) {
-      return { outcome: 'UNDER_REVIEW', reason: ReviewReason.STORE_INACTIVE };
+      return { outcome: 'UNDER_REVIEW', reason: ReviewReason.STORE_INACTIVE, invoice: facts };
     }
     return {
       outcome: 'APPROVED',
@@ -121,7 +129,11 @@ export class ValidationPolicy {
     if (input.now.getTime() - input.submittedAt.getTime() < this.settings.retryWindowMs) {
       return { outcome: 'VALIDATION_DELAYED', reason: DelayReason.SEFAZ_UNAVAILABLE };
     }
-    return { outcome: 'UNDER_REVIEW', reason: ReviewReason.VALIDATION_WINDOW_EXPIRED };
+    return {
+      outcome: 'UNDER_REVIEW',
+      reason: ReviewReason.VALIDATION_WINDOW_EXPIRED,
+      invoice: null,
+    };
   }
 }
 

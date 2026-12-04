@@ -3,6 +3,7 @@ import {
   FakeTokenVerifier,
   FakeUpstream,
   InMemoryRateLimitCounter,
+  InMemoryRevocationStore,
   ok,
   RecordingLog,
   status,
@@ -19,7 +20,7 @@ import {
   UpstreamUnreachableError,
 } from './errors';
 import { ForwardRequest, type ForwardingSettings } from './forward-request';
-import type { GatewayRequest, RateLimitCounter } from './ports';
+import type { GatewayRequest, RateLimitCounter, RevocationStore } from './ports';
 
 const settings: ForwardingSettings = {
   upstreams: { identity: 'http://identity:3001', purchases: 'http://purchases:3002' },
@@ -31,7 +32,8 @@ const settings: ForwardingSettings = {
   circuitBreaker: { failureThreshold: 3, openDurationMs: 30_000 },
 };
 
-const customer = { id: 'user-1', role: 'CUSTOMER' };
+const ISSUED_AT = new Date('2026-12-01T11:55:00.000Z');
+const customer = { id: 'user-1', role: 'CUSTOMER', sessionId: 'session-1', issuedAt: ISSUED_AT };
 
 function gatewayRequest(overrides: Partial<GatewayRequest> = {}): GatewayRequest {
   return {
@@ -54,9 +56,18 @@ describe('ForwardRequest', () => {
   let upstream: FakeUpstream;
   let log: RecordingLog;
   let counter: RateLimitCounter;
+  let revocations: RevocationStore;
 
   function useCase(overrides: Partial<ForwardingSettings> = {}): ForwardRequest {
-    return new ForwardRequest({ ...settings, ...overrides }, tokens, counter, upstream, clock, log);
+    return new ForwardRequest(
+      { ...settings, ...overrides },
+      tokens,
+      revocations,
+      counter,
+      upstream,
+      clock,
+      log,
+    );
   }
 
   beforeEach(() => {
@@ -66,6 +77,7 @@ describe('ForwardRequest', () => {
     upstream = new FakeUpstream();
     log = new RecordingLog();
     counter = new InMemoryRateLimitCounter(clock);
+    revocations = new InMemoryRevocationStore(clock);
   });
 
   describe('routing', () => {
@@ -178,6 +190,73 @@ describe('ForwardRequest', () => {
     });
   });
 
+  describe('revoked sessions', () => {
+    const later = new Date('2026-12-01T12:15:00.000Z');
+
+    it('NFR-GW08: rejects a token whose session was revoked, without calling the upstream', async () => {
+      await revocations.denySession('session-1', later);
+
+      const error = await useCase()
+        .execute(gatewayRequest())
+        .catch((caught: unknown) => caught);
+
+      expect(error).toBeInstanceOf(UnauthenticatedError);
+      expect(error).toMatchObject({ message: 'The access token was revoked.' });
+      expect(upstream.received).toEqual([]);
+    });
+
+    it('NFR-GW08: a revoked session leaves the other sessions of the user working', async () => {
+      await revocations.denySession('session-2', later);
+
+      await expect(useCase().execute(gatewayRequest())).resolves.toEqual(ok());
+    });
+
+    it('NFR-GW08: rejects a token issued before the logout from all sessions', async () => {
+      await revocations.denyIssuedBefore('user-1', new Date('2026-12-01T11:55:01.000Z'), later);
+
+      await expect(useCase().execute(gatewayRequest())).rejects.toThrow(UnauthenticatedError);
+    });
+
+    it('NFR-GW08: accepts a token issued in the second of the logout from all sessions, as a login right after it is', async () => {
+      await revocations.denyIssuedBefore('user-1', new Date('2026-12-01T11:55:00.999Z'), later);
+
+      await expect(useCase().execute(gatewayRequest())).resolves.toEqual(ok());
+    });
+
+    it('NFR-GW08: the logout from all sessions of another user changes nothing', async () => {
+      await revocations.denyIssuedBefore('user-2', new Date('2026-12-01T12:00:00.000Z'), later);
+
+      await expect(useCase().execute(gatewayRequest())).resolves.toEqual(ok());
+    });
+
+    it('NFR-GW08: accepts the token and warns when the denylist cannot be read', async () => {
+      revocations = {
+        find: () => Promise.reject(new Error('redis is down')),
+        denySession: () => Promise.resolve(),
+        denyIssuedBefore: () => Promise.resolve(),
+      };
+
+      await expect(useCase().execute(gatewayRequest())).resolves.toEqual(ok());
+      expect(log.warnings).toEqual([
+        {
+          context: { err: new Error('redis is down') },
+          message: 'revocation list unavailable, token accepted',
+        },
+      ]);
+    });
+
+    it('NFR-GW08: does not consult the denylist for public routes', async () => {
+      revocations = {
+        find: () => Promise.reject(new Error('must not be called')),
+        denySession: () => Promise.resolve(),
+        denyIssuedBefore: () => Promise.resolve(),
+      };
+
+      await expect(useCase().execute(login())).resolves.toEqual(ok());
+      expect(log.warnings).toEqual([]);
+    });
+  });
+
   describe('rate limiting', () => {
     it('NFR-GW01: allows the limit of requests per user and rejects the next one', async () => {
       const forward = useCase();
@@ -193,7 +272,7 @@ describe('ForwardRequest', () => {
     });
 
     it('NFR-GW01: counts a user across IPs and keeps other users apart', async () => {
-      tokens.accept('other-token', { id: 'user-2', role: 'CUSTOMER' });
+      tokens.accept('other-token', { ...customer, id: 'user-2', sessionId: 'session-2' });
       const forward = useCase();
       for (let i = 0; i < 5; i += 1) {
         await forward.execute(gatewayRequest({ clientIp: `10.0.0.${String(i)}` }));

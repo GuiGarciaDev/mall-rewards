@@ -3,6 +3,7 @@ import {
   Inject,
   Injectable,
   Module,
+  type OnApplicationBootstrap,
   type OnApplicationShutdown,
 } from '@nestjs/common';
 import { AuthModule, localJwks } from '@mall/auth';
@@ -10,6 +11,7 @@ import type { JSONWebKeySet, JWTVerifyGetKey } from 'jose';
 import { HealthModule } from '@mall/http';
 import type { Clock, IdGenerator } from '@mall/kernel';
 import type { Logger } from '@mall/logger';
+import { EventOutboxWriter, type MessagingRuntime } from '@mall/messaging';
 import type { Redis } from 'ioredis';
 import type { PasswordHasher } from '../application/ports';
 import { SessionTokens } from '../application/session-tokens';
@@ -29,6 +31,7 @@ import { AuthController, CLOCK, JWKS, JwksController, LOGGER } from './http/cont
 import { JoseAccessTokenIssuer } from './jwt/jose-access-token-issuer';
 import type { SigningKeySet } from './jwt/key-set';
 import type { PrismaClient } from './prisma/generated/client';
+import { PrismaEventOutbox } from './prisma/prisma-event-outbox';
 import { PrismaUserRepository } from './prisma/prisma-user.repository';
 import { RedisLoginAttemptStore } from './redis/redis-login-attempt.store';
 import { RedisRefreshSessionStore } from './redis/redis-refresh-session.store';
@@ -42,15 +45,23 @@ export interface IdentityInfrastructure {
   redis: Redis;
   signingKeys: SigningKeySet;
   passwordHasher: PasswordHasher;
+  messaging: MessagingRuntime;
+  events: EventOutboxWriter;
 }
 
 const INFRASTRUCTURE = Symbol('INFRASTRUCTURE');
 
 @Injectable()
-class ConnectionCloser implements OnApplicationShutdown {
+class Lifecycle implements OnApplicationBootstrap, OnApplicationShutdown {
   constructor(@Inject(INFRASTRUCTURE) private readonly infrastructure: IdentityInfrastructure) {}
 
+  async onApplicationBootstrap(): Promise<void> {
+    await this.infrastructure.messaging.start();
+  }
+
+  // The relay holds a database transaction while it publishes, so it stops before Prisma does.
   async onApplicationShutdown(): Promise<void> {
+    await this.infrastructure.messaging.stop();
     await this.infrastructure.prisma.$disconnect();
     this.infrastructure.redis.disconnect();
   }
@@ -59,10 +70,11 @@ class ConnectionCloser implements OnApplicationShutdown {
 @Module({})
 export class IdentityModule {
   static register(infrastructure: IdentityInfrastructure): DynamicModule {
-    const { config, clock, ids, prisma, redis, signingKeys, passwordHasher, logger } =
+    const { config, clock, ids, prisma, redis, signingKeys, passwordHasher, logger, messaging } =
       infrastructure;
 
-    const users = new PrismaUserRepository(prisma);
+    const users = new PrismaUserRepository(prisma, infrastructure.events);
+    const events = new PrismaEventOutbox(prisma, infrastructure.events);
     const sessions = new RedisRefreshSessionStore(redis);
     const tokenHasher = new Sha256TokenHasher();
     const policy = config.session;
@@ -114,6 +126,15 @@ export class IdentityModule {
                   await redis.ping();
                 },
               },
+              {
+                name: 'broker',
+                // Events wait in the outbox while the broker is away; nothing else needs it.
+                critical: false,
+                check: () =>
+                  messaging.connection.connected
+                    ? Promise.resolve()
+                    : Promise.reject(new Error('not connected to the broker')),
+              },
             ],
           }),
         }),
@@ -124,7 +145,7 @@ export class IdentityModule {
         { provide: CLOCK, useValue: clock },
         { provide: LOGGER, useValue: logger },
         { provide: JWKS, useValue: jwks },
-        ConnectionCloser,
+        Lifecycle,
         {
           provide: RegisterCustomer,
           useValue: new RegisterCustomer(users, passwordHasher, ids, clock),
@@ -149,13 +170,14 @@ export class IdentityModule {
             tokenHasher,
             clock,
             policy,
+            events,
           ),
         },
-        { provide: Logout, useValue: new Logout(sessions) },
-        { provide: LogoutAll, useValue: new LogoutAll(sessions) },
+        { provide: Logout, useValue: new Logout(sessions, events, clock) },
+        { provide: LogoutAll, useValue: new LogoutAll(sessions, events, clock) },
         { provide: GetMe, useValue: new GetMe(users) },
         { provide: ListSessions, useValue: new ListSessions(sessions, clock) },
-        { provide: RevokeSession, useValue: new RevokeSession(sessions) },
+        { provide: RevokeSession, useValue: new RevokeSession(sessions, events, clock) },
       ],
     };
   }

@@ -32,6 +32,7 @@ export const gatewayConfigSchema = z
   .object({
     GATEWAY_PORT: port.default(3000),
     GATEWAY_REDIS_URL: z.url({ protocol: /^rediss?$/ }),
+    GATEWAY_RABBITMQ_URL: z.url({ protocol: /^amqps?$/ }),
     IDENTITY_URL: serviceUrl,
     PURCHASES_URL: optionalServiceUrl,
     WALLET_URL: optionalServiceUrl,
@@ -39,6 +40,7 @@ export const gatewayConfigSchema = z
     GATEWAY_JWKS_URL: z.url({ protocol: /^https?$/ }).optional(),
     JWT_ISSUER: z.string().min(1).default('mall-rewards-identity'),
     JWT_AUDIENCE: z.string().min(1).default('mall-rewards'),
+    ACCESS_TOKEN_TTL_SECONDS: positiveInteger.default(15 * 60),
     GATEWAY_UPSTREAM_TIMEOUT_MS: positiveInteger.default(5_000),
     GATEWAY_CIRCUIT_FAILURE_THRESHOLD: positiveInteger.default(5),
     GATEWAY_CIRCUIT_OPEN_MS: positiveInteger.default(30_000),
@@ -67,6 +69,7 @@ export const gatewayConfigSchema = z
     return {
       port: env.GATEWAY_PORT,
       redisUrl: env.GATEWAY_REDIS_URL,
+      rabbitmqUrl: env.GATEWAY_RABBITMQ_URL,
       logLevel: env.LOG_LEVEL,
       corsOrigins: env.GATEWAY_CORS_ORIGINS,
       trustedProxies: env.GATEWAY_TRUSTED_PROXIES,
@@ -74,6 +77,8 @@ export const gatewayConfigSchema = z
         jwksUrl: env.GATEWAY_JWKS_URL ?? `${env.IDENTITY_URL}/.well-known/jwks.json`,
         issuer: env.JWT_ISSUER,
         audience: env.JWT_AUDIENCE,
+        // How long a revocation is kept: the lifetime of the last token it can apply to.
+        accessTokenTtlMs: env.ACCESS_TOKEN_TTL_SECONDS * 1_000,
       },
       rateLimitStore: {
         circuitBreaker: {

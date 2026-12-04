@@ -58,7 +58,7 @@ export async function truncateUsers(url: string): Promise<void> {
   const client = new Client({ connectionString: url });
   await client.connect();
   try {
-    await client.query('TRUNCATE TABLE users');
+    await client.query('TRUNCATE TABLE users, outbox_messages');
   } finally {
     await client.end();
   }
@@ -96,10 +96,19 @@ export function testSigningKey(): Promise<SigningKey> {
   return cachedKey;
 }
 
-export function testConfig(databaseUrl: string, redisUrl: string): IdentityConfig {
+/** Nothing listens there: the relay keeps retrying and the events stay in the outbox. */
+export const NO_BROKER_URL = 'amqp://guest:guest@127.0.0.1:1';
+
+export function testConfig(
+  databaseUrl: string,
+  redisUrl: string,
+  rabbitmqUrl: string = NO_BROKER_URL,
+): IdentityConfig {
   return loadIdentityConfig({
     IDENTITY_DATABASE_URL: databaseUrl,
     IDENTITY_REDIS_URL: redisUrl,
+    IDENTITY_RABBITMQ_URL: rabbitmqUrl,
+    OUTBOX_RELAY_INTERVAL_MS: '100',
     IDENTITY_JWT_PRIVATE_KEY: Buffer.from(
       '-----BEGIN PRIVATE KEY-----\nunused, the key is injected\n-----END PRIVATE KEY-----\n',
     ).toString('base64'),

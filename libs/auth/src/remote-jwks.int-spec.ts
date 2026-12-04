@@ -52,6 +52,7 @@ describe('remote JWKS', () => {
       id: 'user-1',
       role: 'CUSTOMER',
       sessionId: null,
+      issuedAt: expect.any(Date) as unknown,
     });
     await expect(verifier.verify(await key.sign())).resolves.toMatchObject({ id: 'user-1' });
     expect(requests).toBe(1);

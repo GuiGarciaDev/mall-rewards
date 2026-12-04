@@ -34,7 +34,10 @@ describe('identity readiness', () => {
 
     expect(before.status).toBe(200);
     expect(after.status).toBe(503);
-    expect(after.body).toEqual({ status: 'error', checks: { database: 'up', redis: 'down' } });
+    expect(after.body).toEqual({
+      status: 'error',
+      checks: { database: 'up', redis: 'down', broker: 'down' },
+    });
     expect(live.status).toBe(200);
   });
 });

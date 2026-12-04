@@ -1,5 +1,6 @@
 import { loadConfig } from '@mall/config';
 import { RandomIdGenerator, SystemClock } from '@mall/kernel';
+import { EventOutboxWriter, PostgresOutbox } from '@mall/messaging';
 import { z } from 'zod';
 import { EnsureAdmin } from './application/use-cases';
 import { Argon2PasswordHasher } from './infra/crypto/crypto-adapters';
@@ -16,12 +17,18 @@ const seedConfigSchema = z.object({
 async function seed(): Promise<void> {
   const config = loadConfig(seedConfigSchema);
   const prisma = createPrismaClient(config.IDENTITY_DATABASE_URL);
+  const ids = new RandomIdGenerator();
+  const clock = new SystemClock();
   try {
+    // The admin's UserRegistered waits in the outbox until the identity service relays it.
     const result = await new EnsureAdmin(
-      new PrismaUserRepository(prisma),
+      new PrismaUserRepository(
+        prisma,
+        new EventOutboxWriter(new PostgresOutbox(clock), ids, clock),
+      ),
       new Argon2PasswordHasher(),
-      new RandomIdGenerator(),
-      new SystemClock(),
+      ids,
+      clock,
     ).execute({
       name: config.IDENTITY_ADMIN_NAME,
       email: config.IDENTITY_ADMIN_EMAIL,

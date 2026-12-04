@@ -26,7 +26,11 @@ async function post(route: string, body: object) {
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify(body),
   });
-  return { status: response.status, body: (await response.json()) as Record<string, string> };
+  const text = await response.text();
+  return {
+    status: response.status,
+    body: (text === '' ? {} : JSON.parse(text)) as Record<string, string>,
+  };
 }
 
 describe('the compose stack through the gateway', () => {
@@ -91,5 +95,71 @@ describe('the compose stack through the gateway', () => {
       },
       { timeoutMs: 10_000 },
     );
+  });
+
+  describe('session revocation (NFR-GW08)', () => {
+    async function customerSession() {
+      const email = `revocation-e2e-${randomUUID()}@example.com`;
+      const password = 'revocation-e2e-1';
+      await post('/api/auth/register', {
+        name: 'Revocation E2E',
+        email,
+        cpf: generateCpf(randomInt(1, 899_999_999)),
+        password,
+      });
+      const login = async () => {
+        const { body } = await post('/api/auth/login', { email, password });
+        return {
+          accessToken: String(body['accessToken']),
+          refreshToken: String(body['refreshToken']),
+        };
+      };
+      return { login };
+    }
+
+    const meStatus = async (accessToken: string) =>
+      (
+        await fetch(`${gateway}/api/auth/me`, {
+          headers: { authorization: `Bearer ${accessToken}` },
+        })
+      ).status;
+
+    it('NFR-GW08: after logout, the same access token is refused by the gateway within 5 s', async () => {
+      const { login } = await customerSession();
+      const tokens = await login();
+      expect(await meStatus(tokens.accessToken)).toBe(200);
+
+      const logout = await post('/api/auth/logout', { refreshToken: tokens.refreshToken });
+      expect(logout.status).toBe(204);
+
+      await eventually(
+        async () => {
+          expect(await meStatus(tokens.accessToken)).toBe(401);
+        },
+        { timeoutMs: 5_000 },
+      );
+    });
+
+    it('NFR-GW08: logout from all sessions refuses every earlier token, and a later login works', async () => {
+      const { login } = await customerSession();
+      const first = await login();
+      const second = await login();
+
+      const response = await fetch(`${gateway}/api/auth/logout-all`, {
+        method: 'POST',
+        headers: { authorization: `Bearer ${first.accessToken}` },
+      });
+      expect(response.status).toBe(204);
+
+      await eventually(
+        async () => {
+          expect(await meStatus(first.accessToken)).toBe(401);
+          expect(await meStatus(second.accessToken)).toBe(401);
+        },
+        { timeoutMs: 5_000 },
+      );
+      const later = await login();
+      expect(await meStatus(later.accessToken)).toBe(200);
+    });
   });
 });

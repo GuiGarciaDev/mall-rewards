@@ -33,6 +33,8 @@ export const identityConfigSchema = z
     IDENTITY_PORT: port.default(3001),
     IDENTITY_DATABASE_URL: z.url({ protocol: /^postgres(ql)?$/ }),
     IDENTITY_REDIS_URL: z.url({ protocol: /^rediss?$/ }),
+    IDENTITY_RABBITMQ_URL: z.url({ protocol: /^amqps?$/ }),
+    OUTBOX_RELAY_INTERVAL_MS: positiveInteger.default(1_000),
     IDENTITY_JWT_PRIVATE_KEY: base64Pem,
     IDENTITY_JWT_NEXT_PRIVATE_KEY: z.union([z.literal(''), base64Pem]).default(''),
     IDENTITY_JWT_RETIRED_PUBLIC_KEYS: retiredPublicKeys,
@@ -49,6 +51,8 @@ export const identityConfigSchema = z
     port: env.IDENTITY_PORT,
     databaseUrl: env.IDENTITY_DATABASE_URL,
     redisUrl: env.IDENTITY_REDIS_URL,
+    rabbitmqUrl: env.IDENTITY_RABBITMQ_URL,
+    outboxRelayIntervalMs: env.OUTBOX_RELAY_INTERVAL_MS,
     logLevel: env.LOG_LEVEL,
     jwt: {
       privateKeyPem: env.IDENTITY_JWT_PRIVATE_KEY,

@@ -12,6 +12,8 @@ export interface AuthenticatedUser {
   role: string;
   /** The `sid` claim: the login session the token belongs to, absent from tokens without one. */
   sessionId: string | null;
+  /** The `iat` claim, whole seconds: what a revocation of every session is compared with. */
+  issuedAt: Date;
 }
 
 export interface JwtVerifierOptions {
@@ -51,14 +53,14 @@ export class JwtVerifier {
       throw new InvalidTokenError({ cause: error });
     }
 
-    const { sub, role, sid } = payload;
+    const { sub, role, sid, iat } = payload;
     if (typeof sub !== 'string' || sub === '' || typeof role !== 'string' || role === '') {
       throw new InvalidTokenError();
     }
     if (sid !== undefined && (typeof sid !== 'string' || sid === '')) {
       throw new InvalidTokenError();
     }
-    return { id: sub, role, sessionId: sid ?? null };
+    return { id: sub, role, sessionId: sid ?? null, issuedAt: new Date((iat as number) * 1000) };
   }
 }
 

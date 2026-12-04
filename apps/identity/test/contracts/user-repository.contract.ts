@@ -48,7 +48,7 @@ export function userRepositoryContract(create: () => Promise<UserRepository>): v
 
   it('stores a user and finds it by id with every field intact', async () => {
     const user = customer();
-    await repository.add(user);
+    await repository.add(user, []);
 
     const found = await repository.findById(user.id);
 
@@ -57,7 +57,7 @@ export function userRepositoryContract(create: () => Promise<UserRepository>): v
 
   it('finds a user by email', async () => {
     const user = customer();
-    await repository.add(user);
+    await repository.add(user, []);
 
     const found = await repository.findByEmail(Email.create('ANA@example.com'));
 
@@ -65,17 +65,17 @@ export function userRepositoryContract(create: () => Promise<UserRepository>): v
   });
 
   it('returns null for an unknown id or email', async () => {
-    await repository.add(customer());
+    await repository.add(customer(), []);
 
     await expect(repository.findById('00000000-0000-4000-8000-ffffffffffff')).resolves.toBeNull();
     await expect(repository.findByEmail(Email.create('nobody@example.com'))).resolves.toBeNull();
   });
 
   it('FR-ID01: rejects a second user with the same email', async () => {
-    await repository.add(customer({ email: 'ana@example.com', cpf: '52998224725' }));
+    await repository.add(customer({ email: 'ana@example.com', cpf: '52998224725' }), []);
 
     await expect(
-      repository.add(customer({ email: 'ana@example.com', cpf: '11144477735' })),
+      repository.add(customer({ email: 'ana@example.com', cpf: '11144477735' }), []),
     ).rejects.toThrow(UserAlreadyExistsError);
     await expect(repository.findByEmail(Email.create('ana@example.com'))).resolves.toMatchObject({
       cpf: Cpf.create('52998224725'),
@@ -83,10 +83,10 @@ export function userRepositoryContract(create: () => Promise<UserRepository>): v
   });
 
   it('FR-ID01: rejects a second user with the same CPF', async () => {
-    await repository.add(customer({ email: 'ana@example.com', cpf: '52998224725' }));
+    await repository.add(customer({ email: 'ana@example.com', cpf: '52998224725' }), []);
 
     await expect(
-      repository.add(customer({ email: 'bia@example.com', cpf: '529.982.247-25' })),
+      repository.add(customer({ email: 'bia@example.com', cpf: '529.982.247-25' }), []),
     ).rejects.toThrow(UserAlreadyExistsError);
     await expect(repository.findByEmail(Email.create('bia@example.com'))).resolves.toBeNull();
   });
@@ -95,8 +95,8 @@ export function userRepositoryContract(create: () => Promise<UserRepository>): v
     const first = admin('admin1@mall.test');
     const second = admin('admin2@mall.test');
 
-    await repository.add(first);
-    await repository.add(second);
+    await repository.add(first, []);
+    await repository.add(second, []);
 
     await expect(repository.findById(second.id)).resolves.toMatchObject({ cpf: null });
   });

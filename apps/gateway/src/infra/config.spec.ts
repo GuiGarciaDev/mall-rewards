@@ -2,6 +2,7 @@ import { loadGatewayConfig } from './config';
 
 const REQUIRED = {
   GATEWAY_REDIS_URL: 'redis://localhost:6379',
+  GATEWAY_RABBITMQ_URL: 'amqp://mall:secret@rabbitmq:5672',
   IDENTITY_URL: 'http://identity:3001',
 };
 
@@ -52,5 +53,30 @@ describe('rate limit store config', () => {
       circuitBreaker: { failureThreshold: 2, openDurationMs: 250 },
       fallback: { maxEntries: 10, sweepIntervalMs: 60_000 },
     });
+  });
+});
+
+describe('revocation config', () => {
+  it('NFR-GW08: keeps revocations for the 15-minute access token lifetime unless told otherwise', () => {
+    expect(loadGatewayConfig(REQUIRED).jwt.accessTokenTtlMs).toBe(900_000);
+    expect(
+      loadGatewayConfig({ ...REQUIRED, ACCESS_TOKEN_TTL_SECONDS: '60' }).jwt.accessTokenTtlMs,
+    ).toBe(60_000);
+  });
+
+  it.each([
+    ['without a broker URL', { GATEWAY_RABBITMQ_URL: undefined }],
+    ['with a broker URL that is not AMQP', { GATEWAY_RABBITMQ_URL: 'http://rabbitmq:5672' }],
+    ['with a zero token lifetime', { ACCESS_TOKEN_TTL_SECONDS: '0' }],
+  ])('NFR-G14: refuses to start %s', (_case, override) => {
+    expect(() => loadGatewayConfig({ ...REQUIRED, ...override })).toThrow(
+      /GATEWAY_RABBITMQ_URL|ACCESS_TOKEN_TTL_SECONDS/,
+    );
+  });
+
+  it('reads the broker URL, amqps included', () => {
+    expect(
+      loadGatewayConfig({ ...REQUIRED, GATEWAY_RABBITMQ_URL: 'amqps://rabbitmq:5671' }).rabbitmqUrl,
+    ).toBe('amqps://rabbitmq:5671');
   });
 });

@@ -21,6 +21,7 @@ const STACK = [
   'rabbitmq',
   'fake-sefaz',
   'identity',
+  'purchases',
   'gateway',
   'edge',
 ];

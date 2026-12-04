@@ -83,6 +83,7 @@ describe('JwtVerifier', () => {
       id: 'user-1',
       role: 'CUSTOMER',
       sessionId: null,
+      issuedAt: NOW,
     });
   });
 
@@ -91,6 +92,7 @@ describe('JwtVerifier', () => {
       id: 'user-1',
       role: 'CUSTOMER',
       sessionId: 'session-1',
+      issuedAt: NOW,
     });
   });
 

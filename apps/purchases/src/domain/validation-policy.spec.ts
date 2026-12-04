@@ -109,10 +109,11 @@ describe('ValidationPolicy', () => {
       });
     });
 
-    it('FR-PU07: sends an invoice of an unregistered CNPJ to review', () => {
+    it('FR-PU07: sends an invoice of an unregistered CNPJ to review, with its amount and issue time', () => {
       expect(policy.decide(input({ store: null }))).toEqual({
         outcome: 'UNDER_REVIEW',
         reason: ReviewReason.STORE_NOT_REGISTERED,
+        invoice: { amount: Money.fromCents(15_990), issuedAt: issuedBeforeSubmission(DAY) },
       });
     });
 
@@ -120,6 +121,7 @@ describe('ValidationPolicy', () => {
       expect(policy.decide(input({ store: { id: 'store-1', active: false } }))).toEqual({
         outcome: 'UNDER_REVIEW',
         reason: ReviewReason.STORE_INACTIVE,
+        invoice: { amount: Money.fromCents(15_990), issuedAt: issuedBeforeSubmission(DAY) },
       });
     });
 
@@ -129,6 +131,7 @@ describe('ValidationPolicy', () => {
       expect(policy.decide(input({ lookup }))).toEqual({
         outcome: 'UNDER_REVIEW',
         reason: ReviewReason.ISSUER_MISMATCH,
+        invoice: { amount: Money.fromCents(15_990), issuedAt: issuedBeforeSubmission(DAY) },
       });
     });
 
@@ -254,6 +257,7 @@ describe('ValidationPolicy', () => {
       expect(policy.decide(input({ lookup: unavailable, now }))).toEqual({
         outcome: 'UNDER_REVIEW',
         reason: ReviewReason.VALIDATION_WINDOW_EXPIRED,
+        invoice: null,
       });
     });
 

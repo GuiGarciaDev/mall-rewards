@@ -1,6 +1,7 @@
 import type { INestApplication } from '@nestjs/common';
 import { createLogger, MemoryDestination } from '@mall/logger';
-import { FixedClock } from '@mall/testing';
+import { EventOutboxWriter, PostgresOutbox } from '@mall/messaging';
+import { FixedClock, SequentialIdGenerator } from '@mall/testing';
 import type { StartedPostgreSqlContainer } from '@testcontainers/postgresql';
 import type { StartedRedisContainer } from '@testcontainers/redis';
 import type { Redis } from 'ioredis';
@@ -662,7 +663,10 @@ describe('identity service', () => {
   describe('admin seed', () => {
     it('FR-ID07: the seeded admin logs in with the ADMIN role, and seeding twice keeps one admin', async () => {
       const ensureAdmin = new EnsureAdmin(
-        new PrismaUserRepository(database.prisma),
+        new PrismaUserRepository(
+          database.prisma,
+          new EventOutboxWriter(new PostgresOutbox(clock), new SequentialIdGenerator(), clock),
+        ),
         new Argon2PasswordHasher(),
         { generate: () => '00000000-0000-4000-8000-00000000a001' },
         clock,
@@ -728,13 +732,16 @@ describe('identity service', () => {
   });
 
   describe('operations', () => {
-    it('NFR-G18: /health/live and /health/ready are up with the database and Redis', async () => {
+    it('NFR-G18: /health/ready is 200 with the database and Redis, the broker being away only degrading it', async () => {
       const live = await http().get('/health/live');
       const ready = await http().get('/health/ready');
 
       expect(live.status).toBe(200);
       expect(ready.status).toBe(200);
-      expect(ready.body).toEqual({ status: 'ok', checks: { database: 'up', redis: 'up' } });
+      expect(ready.body).toEqual({
+        status: 'degraded',
+        checks: { database: 'up', redis: 'up', broker: 'down' },
+      });
     });
 
     it('NFR-G21: serves the OpenAPI document generated from the controllers', async () => {

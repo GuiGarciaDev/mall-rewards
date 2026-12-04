@@ -1,3 +1,11 @@
+import {
+  AllSessionsRevoked,
+  type Outgoing,
+  outgoing,
+  SessionRevoked,
+  type SESSION_REVOCATION_REASONS,
+  UserRegistered,
+} from '@mall/contracts';
 import type { Clock, IdGenerator } from '@mall/kernel';
 import { Cpf } from '../domain/cpf';
 import { Email } from '../domain/email';
@@ -15,7 +23,9 @@ import {
   UserAlreadyExistsError,
   UserNotFoundError,
 } from './errors';
+import type { RefreshSession } from '../domain/refresh-session';
 import type {
+  EventOutbox,
   LoginAttemptStore,
   PasswordHasher,
   RefreshSessionStore,
@@ -27,6 +37,28 @@ import type { SessionPolicy, SessionTokens, TokenPair } from './session-tokens';
 
 // Each lost race means another attempt was counted first; past this many, the caller waits.
 const MAX_CLAIM_ATTEMPTS = 10;
+
+type RevocationReason = (typeof SESSION_REVOCATION_REASONS)[number];
+
+/** FR-ID12 */
+function userRegistered(user: User): Outgoing {
+  return outgoing(UserRegistered, {
+    userId: user.id,
+    role: user.role,
+    cpf: user.cpf?.value ?? null,
+    registeredAt: user.createdAt.toISOString(),
+  });
+}
+
+/** FR-ID15 */
+function sessionRevoked(session: RefreshSession, reason: RevocationReason, at: Date): Outgoing {
+  return outgoing(SessionRevoked, {
+    userId: session.userId,
+    sessionId: session.sessionId,
+    reason,
+    revokedAt: at.toISOString(),
+  });
+}
 
 export interface RegisterCustomerInput {
   name: string;
@@ -56,7 +88,7 @@ export class RegisterCustomer {
       passwordHash: await this.hasher.hash(input.password),
       now: this.clock.now(),
     });
-    await this.users.add(user);
+    await this.users.add(user, [userRegistered(user)]);
     return { id: user.id };
   }
 }
@@ -133,6 +165,7 @@ export class RefreshUserSession {
     private readonly tokenHasher: TokenHasher,
     private readonly clock: Clock,
     private readonly policy: SessionPolicy,
+    private readonly events: EventOutbox,
   ) {}
 
   async execute(input: RefreshSessionInput): Promise<TokenPair> {
@@ -148,8 +181,7 @@ export class RefreshUserSession {
     const now = this.clock.now();
     const status = session.statusOf(this.tokenHasher.hash(input.refreshToken), now);
     if (status === 'reused') {
-      await this.sessions.revoke(session.familyId);
-      throw new RefreshTokenReusedError('The refresh token was already used; session revoked.');
+      await this.revokeReused(session, now);
     }
     if (status === 'expired') {
       await this.sessions.revoke(session.familyId);
@@ -166,28 +198,58 @@ export class RefreshUserSession {
     const next = session.rotate(refresh.hash, now, this.policy);
     if (!(await this.sessions.replace(session, next))) {
       // Another request rotated the same token first: two uses of one token is a reuse.
-      await this.sessions.revoke(session.familyId);
-      throw new RefreshTokenReusedError('The refresh token was already used; session revoked.');
+      await this.revokeReused(session, now);
     }
     return this.sessionTokens.pair(user, refresh.token, next, now);
+  }
+
+  /** FR-ID05: the whole family goes, and its access tokens with it (NFR-GW08). */
+  private async revokeReused(session: RefreshSession, now: Date): Promise<never> {
+    await this.events.add([sessionRevoked(session, 'REFRESH_TOKEN_REUSE', now)]);
+    await this.sessions.revoke(session.familyId);
+    throw new RefreshTokenReusedError('The refresh token was already used; session revoked.');
   }
 }
 
 export class Logout {
-  constructor(private readonly sessions: RefreshSessionStore) {}
+  constructor(
+    private readonly sessions: RefreshSessionStore,
+    private readonly events: EventOutbox,
+    private readonly clock: Clock,
+  ) {}
 
   async execute(input: RefreshSessionInput): Promise<void> {
     const parsed = RefreshToken.parse(input.refreshToken);
-    if (parsed !== null) {
-      await this.sessions.revoke(parsed.familyId);
+    if (parsed === null) {
+      return;
     }
+    const session = await this.sessions.find(parsed.familyId);
+    if (session !== null) {
+      await this.events.add([sessionRevoked(session, 'LOGOUT', this.clock.now())]);
+    }
+    await this.sessions.revoke(parsed.familyId);
   }
 }
 
 export class LogoutAll {
-  constructor(private readonly sessions: RefreshSessionStore) {}
+  constructor(
+    private readonly sessions: RefreshSessionStore,
+    private readonly events: EventOutbox,
+    private readonly clock: Clock,
+  ) {}
 
+  /**
+   * Besides the per-user revocation time, each session gets its own event: the gateway compares
+   * the time with the token's `iat`, whole seconds, so a token issued in the same second as the
+   * revocation is only caught by its `sid`.
+   */
   async execute(input: { userId: string }): Promise<void> {
+    const now = this.clock.now();
+    const sessions = await this.sessions.listForUser(input.userId);
+    await this.events.add([
+      ...sessions.map((session) => sessionRevoked(session, 'LOGOUT_ALL', now)),
+      outgoing(AllSessionsRevoked, { userId: input.userId, revokedAt: now.toISOString() }),
+    ]);
     await this.sessions.revokeAllForUser(input.userId);
   }
 }
@@ -233,7 +295,11 @@ export class ListSessions {
 }
 
 export class RevokeSession {
-  constructor(private readonly sessions: RefreshSessionStore) {}
+  constructor(
+    private readonly sessions: RefreshSessionStore,
+    private readonly events: EventOutbox,
+    private readonly clock: Clock,
+  ) {}
 
   /** @throws SessionNotFoundError when the user has no such session, including another user's. */
   async execute(input: { userId: string; sessionId: string }): Promise<void> {
@@ -243,6 +309,7 @@ export class RevokeSession {
     if (owned === undefined) {
       throw new SessionNotFoundError();
     }
+    await this.events.add([sessionRevoked(owned, 'REVOKED_BY_USER', this.clock.now())]);
     await this.sessions.revoke(owned.familyId);
   }
 }
@@ -305,7 +372,7 @@ export class EnsureAdmin {
       now: this.clock.now(),
     });
     try {
-      await this.users.add(admin);
+      await this.users.add(admin, [userRegistered(admin)]);
     } catch (error) {
       if (error instanceof UserAlreadyExistsError) {
         const winner = await this.users.findByEmail(email);

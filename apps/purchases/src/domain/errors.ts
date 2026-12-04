@@ -57,3 +57,27 @@ export class ReviewReasonRequiredError extends DomainError {
     super('A review decision needs a reason.');
   }
 }
+
+export class ReviewApprovalIncompleteError extends DomainError {
+  readonly code = 'REVIEW_APPROVAL_INCOMPLETE';
+
+  constructor() {
+    super('An approval needs a registered store and the amount of the invoice.');
+  }
+}
+
+export class InvalidStoreNameError extends DomainError {
+  readonly code = 'INVALID_STORE_NAME';
+
+  constructor() {
+    super('The store name must have 1 to 120 characters.');
+  }
+}
+
+export class InvalidStoreCategoryError extends DomainError {
+  readonly code = 'INVALID_STORE_CATEGORY';
+
+  constructor(readonly category: string) {
+    super(`The store category ${category} does not exist.`);
+  }
+}
