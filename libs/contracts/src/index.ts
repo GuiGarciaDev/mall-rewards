@@ -7,10 +7,14 @@ import {
   StoreUpdated,
   ValidatePurchase,
 } from './purchases';
+import { DebitRequested, RedemptionCancelled } from './rewards';
+import { PointsDebited, PointsDebitRejected } from './wallet';
 
 export * from './envelope';
 export * from './identity';
 export * from './purchases';
+export * from './rewards';
+export * from './wallet';
 
 export const MESSAGE_CONTRACTS: readonly MessageContract[] = [
   UserRegistered,
@@ -21,6 +25,10 @@ export const MESSAGE_CONTRACTS: readonly MessageContract[] = [
   PurchaseApproved,
   PurchaseRejected,
   ValidatePurchase,
+  DebitRequested,
+  RedemptionCancelled,
+  PointsDebited,
+  PointsDebitRejected,
 ];
 
 export function contractOf(type: string): MessageContract | undefined {
