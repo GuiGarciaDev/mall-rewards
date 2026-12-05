@@ -1,0 +1,105 @@
+generator client {
+  provider     = "prisma-client"
+  output       = "../src/infra/prisma/generated"
+  moduleFormat = "cjs"
+  // Inferred from the tsconfig.json found at generation time otherwise, which the image build lacks.
+  importFileExtension = "js"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+// The CHECK constraints, the exclusion constraint of the rules and the triggers that keep the
+// ledger append-only are not modeled by Prisma: they are in the migration SQL (ADR 0018).
+
+enum LedgerEntryType {
+  CREDIT
+  DEBIT
+  REVERSAL
+  ADJUSTMENT
+  EXPIRATION
+}
+
+enum LedgerOrigin {
+  PURCHASE
+  REDEMPTION
+  ADMIN
+}
+
+model Wallet {
+  customerId String   @id @map("customer_id") @db.Uuid
+  balance    BigInt
+  version    BigInt
+  createdAt  DateTime @map("created_at") @db.Timestamptz(3)
+  updatedAt  DateTime @map("updated_at") @db.Timestamptz(3)
+
+  entries LedgerEntry[]
+
+  @@map("wallets")
+}
+
+model LedgerEntry {
+  sequence             BigInt          @id @default(autoincrement())
+  id                   String          @unique @db.Uuid
+  customerId           String          @map("customer_id") @db.Uuid
+  type                 LedgerEntryType
+  points               BigInt
+  balanceAfter         BigInt          @map("balance_after")
+  originType           LedgerOrigin    @map("origin_type")
+  originId             String          @map("origin_id") @db.VarChar(100)
+  ruleId               String?         @map("rule_id") @db.Uuid
+  multiplierHundredths Int?            @map("multiplier_hundredths")
+  reason               String?         @db.VarChar(500)
+  actorId              String?         @map("actor_id") @db.Uuid
+  occurredAt           DateTime        @map("occurred_at") @db.Timestamptz(3)
+  recordedAt           DateTime        @map("recorded_at") @db.Timestamptz(3)
+
+  wallet Wallet @relation(fields: [customerId], references: [customerId], onDelete: Restrict, onUpdate: Restrict)
+
+  @@unique([type, originType, originId])
+  @@index([customerId, sequence(sort: Desc)])
+  @@index([customerId, type, sequence(sort: Desc)])
+  @@map("ledger_entries")
+}
+
+model EarningRule {
+  id                   String    @id @db.Uuid
+  category             String    @db.VarChar(40)
+  multiplierHundredths Int       @map("multiplier_hundredths")
+  validFrom            DateTime  @map("valid_from") @db.Timestamptz(3)
+  validUntil           DateTime? @map("valid_until") @db.Timestamptz(3)
+  createdBy            String    @map("created_by") @db.Uuid
+  createdAt            DateTime  @map("created_at") @db.Timestamptz(3)
+  updatedAt            DateTime  @map("updated_at") @db.Timestamptz(3)
+
+  @@index([category, validFrom])
+  @@map("earning_rules")
+}
+
+// Transactional outbox (NFR-G09): written in the transaction of the change, published by the relay.
+model OutboxMessage {
+  id           String    @id @db.Uuid
+  sequence     BigInt    @default(autoincrement())
+  exchange     String    @db.VarChar(255)
+  routingKey   String    @map("routing_key") @db.VarChar(255)
+  messageType  String    @map("message_type") @db.VarChar(100)
+  body         Json
+  headers      Json      @default("{}")
+  expirationMs Int?      @map("expiration_ms")
+  createdAt    DateTime  @map("created_at") @db.Timestamptz(3)
+  publishedAt  DateTime? @map("published_at") @db.Timestamptz(3)
+
+  @@index([publishedAt, sequence])
+  @@map("outbox_messages")
+}
+
+// Inbox (NFR-WA01): a message whose effect was committed, claimed in the same transaction.
+model ProcessedMessage {
+  consumer    String   @db.VarChar(255)
+  messageId   String   @map("message_id") @db.Uuid
+  processedAt DateTime @map("processed_at") @db.Timestamptz(3)
+
+  @@id([consumer, messageId])
+  @@map("processed_messages")
+}

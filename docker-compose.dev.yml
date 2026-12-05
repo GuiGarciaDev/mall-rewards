@@ -18,6 +18,10 @@ services:
     ports:
       - '127.0.0.1:6380:6379'
 
+  redis-wallet:
+    ports:
+      - '127.0.0.1:6381:6379'
+
   rabbitmq:
     ports:
       - '127.0.0.1:5672:5672'

@@ -36,6 +36,9 @@
     },
     {
       "path": "apps/fake-sefaz/tsconfig.build.json"
+    },
+    {
+      "path": "apps/wallet/tsconfig.build.json"
     }
   ]
 }

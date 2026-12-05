@@ -90,6 +90,32 @@ services:
     networks:
       - backend
 
+  redis-wallet:
+    image: redis:8-alpine
+    # Balance cache (ADR 0018): a lost key costs one database read, so it is bounded, never
+    # persisted, and evicts the least recently used balance.
+    command:
+      - redis-server
+      - --requirepass
+      - ${WALLET_REDIS_PASSWORD}
+      - --maxmemory
+      - 64mb
+      - --maxmemory-policy
+      - allkeys-lru
+      - --save
+      - ''
+      - --appendonly
+      - 'no'
+    healthcheck:
+      test: ['CMD-SHELL', 'REDISCLI_AUTH="$$REDIS_PASSWORD" redis-cli ping | grep -q PONG']
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    environment:
+      REDIS_PASSWORD: ${WALLET_REDIS_PASSWORD}
+    networks:
+      - backend
+
   rabbitmq:
     image: rabbitmq:4-management-alpine
     environment:
@@ -221,6 +247,46 @@ services:
     networks:
       - backend
 
+  wallet-migrate:
+    build:
+      context: .
+      dockerfile: apps/wallet/Dockerfile
+      target: migrate
+    image: mall-rewards/wallet-migrate:local
+    environment:
+      WALLET_DATABASE_URL: postgresql://wallet:${WALLET_DB_PASSWORD}@postgres:5432/wallet
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - backend
+
+  # The HTTP API, the consumers of purchases and redemptions, and the outbox relay.
+  wallet:
+    build:
+      context: .
+      dockerfile: apps/wallet/Dockerfile
+    image: mall-rewards/wallet:local
+    environment:
+      WALLET_DATABASE_URL: postgresql://wallet:${WALLET_DB_PASSWORD}@postgres:5432/wallet
+      WALLET_REDIS_URL: redis://:${WALLET_REDIS_PASSWORD}@redis-wallet:6379
+      WALLET_RABBITMQ_URL: amqp://${RABBITMQ_USER}:${RABBITMQ_PASSWORD}@rabbitmq:5672
+      WALLET_JWKS_URL: http://identity:3001/.well-known/jwks.json
+      JWT_ISSUER: ${JWT_ISSUER}
+      JWT_AUDIENCE: ${JWT_AUDIENCE}
+      LOG_LEVEL: ${LOG_LEVEL}
+    depends_on:
+      wallet-migrate:
+        condition: service_completed_successfully
+      identity:
+        condition: service_healthy
+      redis-wallet:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    networks:
+      - backend
+
   gateway:
     build:
       context: .
@@ -231,6 +297,7 @@ services:
       GATEWAY_RABBITMQ_URL: amqp://${RABBITMQ_USER}:${RABBITMQ_PASSWORD}@rabbitmq:5672
       IDENTITY_URL: http://identity:3001
       PURCHASES_URL: http://purchases:3002
+      WALLET_URL: http://wallet:3003
       JWT_ISSUER: ${JWT_ISSUER}
       JWT_AUDIENCE: ${JWT_AUDIENCE}
       GATEWAY_CORS_ORIGINS: ${GATEWAY_CORS_ORIGINS}
@@ -242,6 +309,8 @@ services:
       identity:
         condition: service_healthy
       purchases:
+        condition: service_healthy
+      wallet:
         condition: service_healthy
       redis-gateway:
         condition: service_healthy

@@ -13,6 +13,7 @@ const INFRASTRUCTURE_SERVICES = [
   'mongo',
   'redis-identity',
   'redis-gateway',
+  'redis-wallet',
   'rabbitmq',
 ] as const;
 const JOBS = ['identity-migrate', 'identity-seed'] as const;

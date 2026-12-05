@@ -32,6 +32,8 @@ module.exports = createJestConfig('unit', {
     './apps/gateway/src/application/': { branches: 90, functions: 90, lines: 90, statements: 90 },
     './apps/purchases/src/domain/': { branches: 90, functions: 90, lines: 90, statements: 90 },
     './apps/purchases/src/application/': { branches: 90, functions: 90, lines: 90, statements: 90 },
+    './apps/wallet/src/domain/': { branches: 90, functions: 90, lines: 90, statements: 90 },
+    './apps/wallet/src/application/': { branches: 90, functions: 90, lines: 90, statements: 90 },
     './libs/contracts/src/': { branches: 90, functions: 90, lines: 90, statements: 90 },
     './apps/fake-sefaz/src/domain/': { branches: 90, functions: 90, lines: 90, statements: 90 },
   },
