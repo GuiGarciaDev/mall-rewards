@@ -44,3 +44,4 @@ curl --cacert keys/edge/ca.crt https://127.0.0.1:8443/.well-known/jwks.json   # 
   - [Phase 02B — Sessions and signing keys](docs/phases/phase-02b-sessions-and-keys/README.md)
   - [Phase 03 — Purchases domain and Fake SEFAZ](docs/phases/phase-03-purchases-domain/README.md)
   - [Phase 04 — Messaging, the Purchases service and session revocation](docs/phases/phase-04-messaging-and-purchases/README.md)
+  - [Phase 05 — Wallet](docs/phases/phase-05-wallet/README.md)
