@@ -1,3 +1,4 @@
+import { STORE_CATEGORIES } from '@mall/contracts';
 import { STORE_CNPJ } from '../../test/invoice-keys';
 import { Cnpj } from './cnpj';
 import { InvalidStoreCategoryError, InvalidStoreNameError } from './errors';
@@ -91,5 +92,9 @@ describe('Store', () => {
       InvalidStoreCategoryError,
     );
     expect(store).toMatchObject({ name: 'Demo Store', revision: 1 });
+  });
+
+  it('has exactly the categories of the contracts, which the Wallet keys its rules by', () => {
+    expect(Object.values(StoreCategory)).toEqual([...STORE_CATEGORIES]);
   });
 });

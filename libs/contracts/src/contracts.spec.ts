@@ -2,10 +2,14 @@ import {
   AllSessionsRevoked,
   contractOf,
   createEnvelope,
+  DebitRequested,
   MESSAGE_CONTRACTS,
   type MessageContract,
+  PointsDebited,
+  PointsDebitRejected,
   PurchaseApproved,
   PurchaseRejected,
+  RedemptionCancelled,
   SessionRevoked,
   StoreRegistered,
   StoreUpdated,
@@ -68,6 +72,30 @@ const validPayloads: Record<string, unknown> = {
     rejectedAt: '2026-12-03T12:00:00.000Z',
   },
   ValidatePurchase: { purchaseId: USER_ID },
+  DebitRequested: {
+    redemptionId: USER_ID,
+    customerId: OTHER_ID,
+    points: 500,
+    requestedAt: '2026-12-03T12:00:00.000Z',
+  },
+  RedemptionCancelled: {
+    redemptionId: USER_ID,
+    customerId: OTHER_ID,
+    cancelledAt: '2026-12-03T12:00:00.000Z',
+  },
+  PointsDebited: {
+    redemptionId: USER_ID,
+    customerId: OTHER_ID,
+    points: 500,
+    entryId: USER_ID,
+    debitedAt: '2026-12-03T12:00:00.000Z',
+  },
+  PointsDebitRejected: {
+    redemptionId: USER_ID,
+    customerId: OTHER_ID,
+    reason: 'INSUFFICIENT_BALANCE',
+    rejectedAt: '2026-12-03T12:00:00.000Z',
+  },
 };
 
 function envelopeOf(contract: MessageContract, payload: unknown = validPayloads[contract.type]) {
@@ -148,6 +176,11 @@ describe('message contracts', () => {
     [PurchaseApproved, { amountCents: -1 }],
     [PurchaseRejected, { reason: '' }],
     [ValidatePurchase, { purchaseId: 42 }],
+    [DebitRequested, { points: 0 }],
+    [DebitRequested, { points: 1.5 }],
+    [RedemptionCancelled, { redemptionId: 'abc' }],
+    [PointsDebited, { points: -5 }],
+    [PointsDebitRejected, { reason: 'BORED' }],
   ] as const)('NFR-G03: %s rejects the payload change %j', (contract, change) => {
     const payload = { ...(validPayloads[contract.type] as object), ...change };
 

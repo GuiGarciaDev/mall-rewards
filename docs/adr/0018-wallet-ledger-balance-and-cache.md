@@ -104,7 +104,7 @@ Otherwise the points of a purchase would depend on whether its event was consume
 
 **Each credit records `rule_id` and `multiplier_hundredths`** (FR-WA04). Since rules that have started do not change, the id is enough to audit the entry, and the copied multiplier lets the statement show it without a join.
 
-**Categories are the fixed list of ADR 0017.** The list moves from Purchases' domain to `libs/contracts` as `STORE_CATEGORIES`, since it is a value both services exchange, not a rule. Purchases' domain and the Wallet's rule validation both use it. `PurchaseApproved.category` stays a string in version 1, so a category the Wallet does not know gets the default rule instead of failing the credit.
+**Categories are the fixed list of ADR 0017.** `libs/contracts` holds the list as `STORE_CATEGORIES`, since it is a value both services exchange, not a rule. The Wallet validates rules against it, and a test pins Purchases' `StoreCategory` enum to it. `PurchaseApproved.category` stays a string in version 1, so a category the Wallet does not know gets the default rule instead of failing the credit.
 
 ### Consumers
 

@@ -2,6 +2,26 @@ import { z } from 'zod';
 import { defineMessage, utcInstant, uuid } from './envelope';
 
 const cnpjDigits = z.string().regex(/^\d{14}$/);
+
+/**
+ * The fixed store categories (ADR 0017), which the earning rules of the Wallet are keyed by
+ * (ADR 0018). The payloads keep a string, so a consumer meets an unknown category as data.
+ */
+export const STORE_CATEGORIES = [
+  'FASHION',
+  'FOOD',
+  'ELECTRONICS',
+  'HOME',
+  'BEAUTY',
+  'SPORTS',
+  'BOOKS',
+  'ENTERTAINMENT',
+  'SERVICES',
+  'OTHER',
+] as const;
+
+export type StoreCategoryName = (typeof STORE_CATEGORIES)[number];
+
 const category = z.string().min(1).max(40);
 const amountCents = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER);
 
