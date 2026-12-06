@@ -72,40 +72,24 @@ jobs:
 
   mutation:
     name: Mutation tests
-    # Static mutants rerun the whole suite each, so the run that includes them takes hours; it is
-    # the release gate on main. Every other run skips them (ADR 0005).
-    timeout-minutes: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && 180 || 45 }}
+    # Only the files the pull request changes; the full run is in mutation.yml (ADR 0005).
+    if: github.event_name == 'pull_request'
+    timeout-minutes: 45
     needs: quality
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
       - uses: actions/setup-node@v5
         with:
           node-version-file: .nvmrc
           cache: npm
       - run: npm ci
-      # Pull requests only test the mutants whose code or tests changed since the last run of the
-      # branch, or of develop; pushes run every mutant and refresh that baseline.
-      - uses: actions/cache/restore@v4
-        with:
-          path: reports/stryker-incremental.json
-          key: stryker-incremental-${{ github.head_ref || github.ref_name }}-${{ github.sha }}
-          restore-keys: |
-            stryker-incremental-${{ github.head_ref || github.ref_name }}-
-            stryker-incremental-develop-
-      - if: github.event_name == 'pull_request'
-        run: npm run test:mutation -- --incremental
-      - if: github.event_name == 'push' && github.ref != 'refs/heads/main'
-        run: npm run test:mutation -- --incremental --force
-      - if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-        run: npm run test:mutation:full -- --incremental --force
-      - if: always()
-        uses: actions/cache/save@v4
-        with:
-          path: reports/stryker-incremental.json
-          key: stryker-incremental-${{ github.head_ref || github.ref_name }}-${{ github.sha }}
+      - run: npm run test:mutation:changed -- origin/${{ github.base_ref }}
       - if: always()
         uses: actions/upload-artifact@v5
         with:
           name: mutation-report
           path: reports/mutation
+          if-no-files-found: ignore

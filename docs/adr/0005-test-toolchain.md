@@ -23,20 +23,30 @@ The MongoDB 7 driver loads its operating system adapter with a dynamic `import()
 
 The test scripts run Jest with that flag. The alternative, injecting `runtimeAdapters` into the client, would require production code that exists only because of the test environment.
 
-## Detail: static mutants and mutation scope
+## Detail: where mutation testing runs
 
 _Added 2026-12-06, when the full run outgrew CI._
 
-A static mutant changes code that runs only when its module loads: a regex constant, the route table, a time limit declared at the top of a file. Per-test coverage cannot tell which tests reach it, so Stryker runs the whole suite for each one. At the end of Phase 5 they were 500 of 3693 mutants and, by Stryker's estimate, 92% of the run time; on a GitHub runner (one checker, one test runner) the full run passed 90 minutes.
+At the end of Phase 5 the full run was 3693 mutants and passed 90 minutes on a GitHub runner. Two things made it slow:
 
-- **`npm run test:mutation` skips static mutants** (`--ignoreStatic`). Pull requests and pushes to `develop` use it. Without them and without the in-memory adapters below, the full run is 3313 mutants, scores 89.21% and took 35 minutes locally with one checker and one test runner.
-- **`npm run test:mutation:full` includes them** and runs on every push to `main`, the release gate. The constants they cover carry rules (the CPF, CNPJ and email patterns, the public routes, the 30-day window), so they are still measured before each release, only not on every change.
+- **Static mutants.** A static mutant changes code that runs only when its module loads: a regex constant, the route table, a time limit declared at the top of a file. Per-test coverage cannot tell which tests reach it, so Stryker runs the whole suite for each one. They were 500 of the 3693 mutants and, by Stryker's estimate, 92% of the run time.
+- **Size.** Without static mutants the run was still 3031 mutants and 43 minutes on a 4-core runner, and every phase adds more.
+
+So the full run left the pull request:
+
+- **Pull requests mutate only the files they change** (`npm run test:mutation:changed`): the mutable files in `git diff <base>...HEAD`, plus the source file of every changed test. Static mutants are skipped. The 80% threshold still breaks the build.
+- **The full run, static mutants included** (`npm run test:mutation:full`), is the `mutation.yml` workflow: every night on `develop`, on every push to `main` (the release gate), and on demand. The constants that static mutants cover carry rules (the CPF, CNPJ and email patterns, the public routes, the 30-day window), so they are still measured.
+- **`npm run test:mutation`** runs every mutant except the static ones, for a local check before finishing a phase.
 - **The in-memory adapters of Purchases and Wallet are not mutated.** They exist only for the unit tests, and the contract suites shared with the Postgres adapters check them. The gateway's in-memory rate limit counter and revocation store stay: they run in production when Redis is down.
 
-Rejected: splitting the run across parallel jobs. It shortens the wall time but not the billed minutes, and the private repository's minutes are limited.
+Rejected:
+
+- **Stryker's incremental mode on pull requests.** A pull request can only read the cache of its own branch and of its base, so a pull request into `main` ran every mutant; and its results were stale after test changes (below).
+- **Splitting the full run across parallel jobs.** It shortens the wall time, not the work, and the run is no longer on the pull request's path.
 
 ## Consequences
 
 - Integration tests need Docker locally and in CI.
-- `npm run test:mutation` runs without incremental mode: Stryker's cache showed stale results after test changes. CI uses it only to skip unchanged mutants on pull requests, and every push rebuilds the baseline with `--force`.
-- A test that stops covering a static mutant is only reported when the change reaches `main`.
+- Mutation testing runs without incremental mode: Stryker's cache showed stale results after test changes.
+- A pull request that weakens a test of a file it does not change, or that changes a static mutant's constant, is only reported by the next nightly run.
+- GitHub reads schedules from the default branch, so the nightly run starts once `mutation.yml` reaches `main`.

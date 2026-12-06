@@ -19,6 +19,7 @@
     "apps/identity/src/infra/jwt/key-set.ts",
     "apps/identity/src/infra/jwt/key-rotation.ts",
     "scripts/requirements/requirements.ts",
+    "scripts/mutation/targets.ts",
     "!**/*.spec.ts",
     "!**/*.int-spec.ts",
     "!**/*.e2e-spec.ts",
