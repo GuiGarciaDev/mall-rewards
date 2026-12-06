@@ -72,8 +72,9 @@ jobs:
 
   mutation:
     name: Mutation tests
-    # A full run (pushes, and pull requests into main, which cannot read the develop cache) takes about an hour.
-    timeout-minutes: 90
+    # Static mutants rerun the whole suite each, so the run that includes them takes hours; it is
+    # the release gate on main. Every other run skips them (ADR 0005).
+    timeout-minutes: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && 180 || 45 }}
     needs: quality
     runs-on: ubuntu-latest
     steps:
@@ -84,7 +85,7 @@ jobs:
           cache: npm
       - run: npm ci
       # Pull requests only test the mutants whose code or tests changed since the last run of the
-      # branch, or of develop; pushes to develop and main run every mutant and refresh that baseline.
+      # branch, or of develop; pushes run every mutant and refresh that baseline.
       - uses: actions/cache/restore@v4
         with:
           path: reports/stryker-incremental.json
@@ -94,8 +95,10 @@ jobs:
             stryker-incremental-develop-
       - if: github.event_name == 'pull_request'
         run: npm run test:mutation -- --incremental
-      - if: github.event_name != 'pull_request'
+      - if: github.event_name == 'push' && github.ref != 'refs/heads/main'
         run: npm run test:mutation -- --incremental --force
+      - if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        run: npm run test:mutation:full -- --incremental --force
       - if: always()
         uses: actions/cache/save@v4
         with:
