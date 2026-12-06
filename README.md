@@ -123,14 +123,18 @@ sequenceDiagram
 ```mermaid
 stateDiagram-v2
     direction LR
-    [*] --> PENDING_DEBIT: stock reserved,<br>DebitRequested sent
-    PENDING_DEBIT --> ISSUED: PointsDebited<br>voucher issued
-    PENDING_DEBIT --> FAILED: PointsDebitRejected<br>(insufficient balance)<br>stock released
-    PENDING_DEBIT --> FAILED: no answer in 60 s<br>(timeout)<br>stock released
-    FAILED --> FAILED: late PointsDebited<br>RedemptionCancelled → points reversed
+    [*] --> PENDING_DEBIT: reserve stock
+    PENDING_DEBIT --> ISSUED: PointsDebited
+    PENDING_DEBIT --> FAILED: rejected or timeout
+    FAILED --> FAILED: late debit
     ISSUED --> [*]
     FAILED --> [*]
 ```
+
+- **Reserve:** one unit of stock is reserved and `DebitRequested` goes to the Wallet through the outbox.
+- **Issued:** `PointsDebited` arrives and a voucher with a QR code is issued, valid for 30 days.
+- **Failed:** `PointsDebitRejected` (insufficient balance), or no answer within 60 s; the unit goes back to stock.
+- **Late debit:** a debit that arrives after the timeout publishes `RedemptionCancelled`, and the Wallet reverses the points.
 
 ### Inside a service
 
