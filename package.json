@@ -42,7 +42,9 @@
     "test:unit": "node --experimental-vm-modules --disable-warning=ExperimentalWarning node_modules/jest/bin/jest.js --config jest.unit.config.js",
     "test:int": "node --experimental-vm-modules --disable-warning=ExperimentalWarning node_modules/jest/bin/jest.js --config jest.int.config.js",
     "test:e2e": "node --experimental-vm-modules --disable-warning=ExperimentalWarning node_modules/jest/bin/jest.js --config jest.e2e.config.js",
-    "test:mutation": "stryker run",
+    "test:mutation": "stryker run --ignoreStatic",
+    "test:mutation:full": "stryker run",
+    "test:mutation:changed": "tsx scripts/mutation/changed.ts",
     "req:check": "tsx scripts/requirements/check.ts"
   },
   "devDependencies": {
