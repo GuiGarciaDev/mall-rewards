@@ -1,7 +1,12 @@
 import type { AmqpConnection } from './connection';
 import type { AmqpConsumer } from './amqp-consumer';
 import type { SqlClient, TransactionRunner } from './outbox';
-import type { OutboxRelay } from './postgres-outbox';
+
+/** A loop the runtime starts after connecting and stops before closing, such as an outbox relay. */
+export interface BackgroundWorker {
+  start(): void;
+  stop(): Promise<void>;
+}
 
 /**
  * Starts and stops a service's messaging in order: on shutdown the consumers finish what they are
@@ -10,7 +15,7 @@ import type { OutboxRelay } from './postgres-outbox';
 export class MessagingRuntime {
   constructor(
     readonly connection: AmqpConnection,
-    private readonly relays: readonly OutboxRelay[] = [],
+    private readonly relays: readonly BackgroundWorker[] = [],
     private readonly consumers: readonly AmqpConsumer[] = [],
   ) {}
 

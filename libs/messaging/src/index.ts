@@ -4,6 +4,7 @@ export * from './amqp-consumer';
 export * from './consumer';
 export * from './logger';
 export * from './outbox';
+export * from './mongo-outbox';
 export * from './postgres-outbox';
 export * from './publisher';
 export * from './topology';
