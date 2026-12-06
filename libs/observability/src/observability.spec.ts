@@ -2,7 +2,7 @@ import type { INestApplication } from '@nestjs/common';
 import { Controller, Get, NotFoundException, Param } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import request from 'supertest';
-import { httpMetrics, MetricsModule, routeOf, UNMATCHED_ROUTE } from './http-metrics';
+import { httpMetrics, metricsEndpoint, routeOf, UNMATCHED_ROUTE, useMetrics } from './http-metrics';
 import { Metrics } from './metrics';
 import { isUntracedRequest, startTracing } from './tracing';
 
@@ -117,7 +117,7 @@ describe('Metrics', () => {
   });
 });
 
-describe('httpMetrics and MetricsModule', () => {
+describe('httpMetrics and metricsEndpoint', () => {
   let app: INestApplication;
   let metrics: Metrics;
   let clock: bigint;
@@ -126,7 +126,6 @@ describe('httpMetrics and MetricsModule', () => {
     metrics = new Metrics('svc');
     clock = 0n;
     const moduleRef = await Test.createTestingModule({
-      imports: [MetricsModule.register(metrics)],
       controllers: [ItemsController],
     }).compile();
     app = moduleRef.createNestApplication({ logger: false });
@@ -136,6 +135,7 @@ describe('httpMetrics and MetricsModule', () => {
         return clock;
       }),
     );
+    app.use('/metrics', metricsEndpoint(metrics));
     await app.init();
   });
 
@@ -186,6 +186,13 @@ describe('httpMetrics and MetricsModule', () => {
     expect(sum).toBeCloseTo(0.02, 6);
   });
 
+  it('NFR-G17: leaves other methods and paths under /metrics to the application', async () => {
+    const posted = await request(app.getHttpServer()).post('/metrics');
+    const nested = await request(app.getHttpServer()).get('/metrics/other');
+
+    expect([posted.status, nested.status]).toEqual([404, 404]);
+  });
+
   it('NFR-G17: leaves scrapes and health checks out of the request metrics', async () => {
     await request(app.getHttpServer()).get('/metrics');
     await request(app.getHttpServer()).get('/health/live');
@@ -193,5 +200,31 @@ describe('httpMetrics and MetricsModule', () => {
     const { text } = await request(app.getHttpServer()).get('/metrics');
 
     expect(text).not.toMatch(/http_server_request_duration_seconds_count\{/);
+  });
+});
+
+describe('useMetrics', () => {
+  it('NFR-G17: measures the application requests and serves the scrape', async () => {
+    const metrics = new Metrics('svc');
+    const moduleRef = await Test.createTestingModule({ controllers: [ItemsController] }).compile();
+    const app = moduleRef.createNestApplication({ logger: false });
+    useMetrics(app, metrics);
+    await app.init();
+    try {
+      await request(app.getHttpServer()).get('/items/7').expect(200);
+
+      const { text } = await request(app.getHttpServer()).get('/metrics').expect(200);
+
+      expect(
+        sample(text, 'http_server_request_duration_seconds_count', {
+          service: 'svc',
+          method: 'GET',
+          route: '/items/:id',
+          status_code: '200',
+        }),
+      ).toBe(1);
+    } finally {
+      await app.close();
+    }
   });
 });

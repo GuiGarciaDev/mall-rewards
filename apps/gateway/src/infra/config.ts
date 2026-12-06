@@ -42,6 +42,7 @@ export const gatewayConfigSchema = z
     JWT_AUDIENCE: z.string().min(1).default('mall-rewards'),
     ACCESS_TOKEN_TTL_SECONDS: positiveInteger.default(15 * 60),
     GATEWAY_UPSTREAM_TIMEOUT_MS: positiveInteger.default(5_000),
+    GATEWAY_HOME_SECTION_TIMEOUT_MS: positiveInteger.default(2_000),
     GATEWAY_CIRCUIT_FAILURE_THRESHOLD: positiveInteger.default(5),
     GATEWAY_CIRCUIT_OPEN_MS: positiveInteger.default(30_000),
     GATEWAY_RATE_LIMIT_PER_MINUTE: positiveInteger.default(100),
@@ -90,6 +91,7 @@ export const gatewayConfigSchema = z
           sweepIntervalMs: MINUTE_MS,
         },
       },
+      home: { sectionTimeoutMs: env.GATEWAY_HOME_SECTION_TIMEOUT_MS },
       forwarding: {
         upstreams,
         upstreamTimeoutMs: env.GATEWAY_UPSTREAM_TIMEOUT_MS,

@@ -12,10 +12,15 @@ import { CircuitBreaker, type Clock } from '@mall/kernel';
 import type { Logger } from '@mall/logger';
 import type { MessagingRuntime } from '@mall/messaging';
 import type { Redis } from 'ioredis';
+import { ComposeHome } from '../application/compose-home';
 import { ForwardRequest } from '../application/forward-request';
+import { RequestGuard } from '../application/request-guard';
 import { ResilientRateLimitCounter } from '../application/resilient-rate-limit-counter';
+import type { UpstreamCalls } from '../application/upstream-calls';
 import type { GatewayConfig } from './config';
+import { HomeController } from './http/home.controller';
 import { ProxyController } from './http/proxy.controller';
+import { ProxyOverhead } from './http/proxy-overhead';
 import { InMemoryRateLimitCounter } from './memory/in-memory-rate-limit.counter';
 import { TrustedProxies } from './http/trusted-proxies';
 import { RedisRateLimitCounter } from './redis/redis-rate-limit.counter';
@@ -31,6 +36,8 @@ export interface GatewayInfrastructure {
   upstreamClient: NodeHttpUpstreamClient;
   revocations: RedisRevocationStore;
   messaging: MessagingRuntime;
+  calls: UpstreamCalls;
+  overhead: ProxyOverhead;
 }
 
 const INFRASTRUCTURE = Symbol('INFRASTRUCTURE');
@@ -54,7 +61,7 @@ class Lifecycle implements OnApplicationBootstrap, OnApplicationShutdown {
 @Module({})
 export class GatewayModule {
   static register(infrastructure: GatewayInfrastructure): DynamicModule {
-    const { config, logger, clock, redis, accessTokenKeys, upstreamClient, messaging } =
+    const { config, logger, clock, redis, accessTokenKeys, messaging, calls, overhead } =
       infrastructure;
     const verifier = new JwtVerifier({
       keys: accessTokenKeys,
@@ -62,6 +69,19 @@ export class GatewayModule {
       audience: config.jwt.audience,
       clock,
     });
+
+    const guard = new RequestGuard(
+      verifier,
+      infrastructure.revocations,
+      new ResilientRateLimitCounter(
+        new RedisRateLimitCounter(redis),
+        new InMemoryRateLimitCounter(clock, config.rateLimitStore.fallback),
+        new CircuitBreaker(config.rateLimitStore.circuitBreaker, clock),
+        logger,
+      ),
+      config.forwarding.rateLimits,
+      logger,
+    );
 
     return {
       module: GatewayModule,
@@ -91,28 +111,18 @@ export class GatewayModule {
           }),
         }),
       ],
-      controllers: [ProxyController],
+      // The home route first: the proxy's catch-all would otherwise take it.
+      controllers: [HomeController, ProxyController],
       providers: [
         { provide: INFRASTRUCTURE, useValue: infrastructure },
         Lifecycle,
         { provide: TrustedProxies, useValue: new TrustedProxies(config.trustedProxies) },
         {
           provide: ForwardRequest,
-          useValue: new ForwardRequest(
-            config.forwarding,
-            verifier,
-            infrastructure.revocations,
-            new ResilientRateLimitCounter(
-              new RedisRateLimitCounter(redis),
-              new InMemoryRateLimitCounter(clock, config.rateLimitStore.fallback),
-              new CircuitBreaker(config.rateLimitStore.circuitBreaker, clock),
-              logger,
-            ),
-            upstreamClient,
-            clock,
-            logger,
-          ),
+          useValue: new ForwardRequest(config.forwarding.upstreamTimeoutMs, guard, calls),
         },
+        { provide: ComposeHome, useValue: new ComposeHome(guard, calls, config.home, logger) },
+        { provide: ProxyOverhead, useValue: overhead },
       ],
     };
   }

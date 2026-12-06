@@ -27,6 +27,8 @@ export interface UpstreamResponse {
   status: number;
   headers: Headers;
   body: Buffer;
+  /** How long the service took, as the client measured it; the rest is the gateway's own time. */
+  elapsedMs?: number;
 }
 
 /** Throws `UpstreamTimeoutError` or `UpstreamUnreachableError` when no response arrives. */

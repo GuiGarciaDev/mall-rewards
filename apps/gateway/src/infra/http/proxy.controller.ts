@@ -1,15 +1,19 @@
 import { All, Controller, Req, Res } from '@nestjs/common';
+import { ApiExcludeController } from '@nestjs/swagger';
 import { currentCorrelationId } from '@mall/logger';
 import type { Request, Response } from 'express';
 import { ForwardRequest } from '../../application/forward-request';
 import { clientResponseHeaders, upstreamRequestHeaders } from './headers';
+import { ProxyOverhead } from './proxy-overhead';
 import { TrustedProxies } from './trusted-proxies';
 
+@ApiExcludeController()
 @Controller()
 export class ProxyController {
   constructor(
     private readonly forwardRequest: ForwardRequest,
     private readonly trustedProxies: TrustedProxies,
+    private readonly overhead: ProxyOverhead,
   ) {}
 
   @All(['api/*path', '.well-known/jwks.json'])
@@ -43,5 +47,6 @@ export class ProxyController {
       .status(upstream.status)
       .set(clientResponseHeaders(upstream.headers))
       .end(upstream.body);
+    this.overhead.record(response, upstream.elapsedMs);
   }
 }

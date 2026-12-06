@@ -1,5 +1,3 @@
-import { Controller, type DynamicModule, Get, Inject, Module, Res } from '@nestjs/common';
-import { ApiExcludeController } from '@nestjs/swagger';
 import type { NextFunction, Request, RequestHandler, Response } from 'express';
 import { LATENCY_BUCKETS, type Metrics } from './metrics';
 import { isUntracedRequest } from './tracing';
@@ -44,29 +42,34 @@ export function httpMetrics(metrics: Metrics, now: () => bigint = () => process.
   return handler;
 }
 
-const METRICS = Symbol('METRICS');
-
-@ApiExcludeController()
-@Controller('metrics')
-class MetricsController {
-  constructor(@Inject(METRICS) private readonly metrics: Metrics) {}
-
-  @Get()
-  async scrape(@Res() response: Response): Promise<void> {
-    const exposition = await this.metrics.exposition();
-    response.setHeader('Content-Type', this.metrics.contentType);
-    response.end(exposition);
-  }
+/** NFR-G17: `GET /metrics` in the Prometheus text format. */
+export function metricsEndpoint(metrics: Metrics): RequestHandler {
+  return (request: Request, response: Response, next: NextFunction) => {
+    if (request.method !== 'GET' || request.path !== '/') {
+      next();
+      return;
+    }
+    metrics.exposition().then(
+      (exposition) => {
+        response.setHeader('Content-Type', metrics.contentType);
+        response.end(exposition);
+      },
+      (error: unknown) => {
+        next(error);
+      },
+    );
+  };
 }
 
-/** NFR-G17: `GET /metrics` in the Prometheus text format. */
-@Module({})
-export class MetricsModule {
-  static register(metrics: Metrics): DynamicModule {
-    return {
-      module: MetricsModule,
-      controllers: [MetricsController],
-      providers: [{ provide: METRICS, useValue: metrics }],
-    };
-  }
+export interface MiddlewareHost {
+  use(...handlers: unknown[]): unknown;
+}
+
+/**
+ * Measures every request and serves the scrape, both ahead of the application's routes. Called
+ * before the application is initialized, like the other global middleware.
+ */
+export function useMetrics(app: MiddlewareHost, metrics: Metrics): void {
+  app.use(httpMetrics(metrics));
+  app.use('/metrics', metricsEndpoint(metrics));
 }

@@ -1,6 +1,7 @@
 import type { Logger } from '@mall/logger';
 import type { BackgroundWorker } from '@mall/messaging';
 import type { ExpireOverdueRedemptions } from '../application/redemptions';
+import type { RedemptionOutcomes } from './redemption-metrics';
 
 export interface TimeoutJobSettings {
   intervalMs: number;
@@ -20,6 +21,7 @@ export class RedemptionTimeoutJob implements BackgroundWorker {
     private readonly expire: ExpireOverdueRedemptions,
     private readonly logger: Logger,
     private readonly settings: TimeoutJobSettings,
+    private readonly outcomes: RedemptionOutcomes,
   ) {}
 
   start(): void {
@@ -48,6 +50,7 @@ export class RedemptionTimeoutJob implements BackgroundWorker {
     try {
       expired = await this.expire.execute({ limit: this.settings.batchSize });
       if (expired > 0) {
+        this.outcomes.record('timeout', expired);
         this.logger.info({ expired }, 'overdue redemptions failed and their stock returned');
       }
     } catch (error) {
