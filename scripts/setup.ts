@@ -19,11 +19,13 @@ const STACK = [
   'redis-identity',
   'redis-gateway',
   'redis-wallet',
+  'redis-rewards',
   'rabbitmq',
   'fake-sefaz',
   'identity',
   'purchases',
   'wallet',
+  'rewards',
   'gateway',
   'edge',
 ];
