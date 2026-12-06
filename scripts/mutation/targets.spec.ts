@@ -64,6 +64,12 @@ describe('mutationTargets', () => {
     ).toEqual(['apps/wallet/src/domain/points.ts']);
   });
 
+  it('lists the files in path order, whatever order git gives them in', () => {
+    expect(
+      mutationTargets(['libs/auth/src/guards.ts', 'apps/wallet/src/domain/points.ts'], patterns),
+    ).toEqual(['apps/wallet/src/domain/points.ts', 'libs/auth/src/guards.ts']);
+  });
+
   it('accepts Windows separators', () => {
     expect(mutationTargets(['apps\\wallet\\src\\domain\\points.ts'], patterns)).toEqual([
       'apps/wallet/src/domain/points.ts',

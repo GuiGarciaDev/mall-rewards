@@ -6,17 +6,20 @@ function sourceOf(file: string): string {
   return file.replace(testSuffix, '.ts');
 }
 
-export function mutationTargets(changed: readonly string[], patterns: readonly string[]): string[] {
-  const includes = patterns.filter((pattern) => !pattern.startsWith('!'));
-  const excludes = patterns
-    .filter((pattern) => pattern.startsWith('!'))
-    .map((pattern) => pattern.slice(1));
-  const matchesAny = (file: string, globs: readonly string[]): boolean =>
-    globs.some((glob) => path.posix.matchesGlob(file, glob));
+// Read in order, as Stryker reads its `mutate` list: a pattern adds files, a `!` pattern removes them.
+function isMutated(file: string, patterns: readonly string[]): boolean {
+  return patterns.reduce(
+    (mutated, pattern) =>
+      pattern.startsWith('!')
+        ? mutated && !path.posix.matchesGlob(file, pattern.slice(1))
+        : mutated || path.posix.matchesGlob(file, pattern),
+    false,
+  );
+}
 
+export function mutationTargets(changed: readonly string[], patterns: readonly string[]): string[] {
   const targets = changed
     .map((file) => sourceOf(file.replaceAll('\\', '/')))
-    .filter((file) => file.endsWith('.ts'))
-    .filter((file) => matchesAny(file, includes) && !matchesAny(file, excludes));
+    .filter((file) => isMutated(file, patterns));
   return [...new Set(targets)].sort();
 }
