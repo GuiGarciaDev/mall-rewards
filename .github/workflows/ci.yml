@@ -72,7 +72,8 @@ jobs:
 
   mutation:
     name: Mutation tests
-    timeout-minutes: 45
+    # A full run (pushes, and pull requests into main, which cannot read the develop cache) takes about an hour.
+    timeout-minutes: 90
     needs: quality
     runs-on: ubuntu-latest
     steps:
