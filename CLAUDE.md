@@ -37,7 +37,7 @@ Follow the "Testing strategy against false positives" section of the plan. In sh
 - The Prisma client is generated on `npm install` (`npm run prisma:generate`) into `apps/*/src/infra/prisma/generated`, which is not versioned.
 - Services on the host: `npm run infra:up`, `npm run identity:migrate`, `npm run build`, then `npm run identity:start` / `gateway:start` (read `.env`). Nest needs decorator metadata, so services do not run through `tsx`.
 - `npm run identity:rotate-key` rotates the signing keys in `.env` (active, next, retired; `--discard-current` after a compromise); follow `docs/runbooks/` for the restarts.
-- `npm run test:mutation` runs Stryker without the incremental cache. CI runs it with `--incremental` on pull requests (baseline cached from the branch or `develop`) and in full on pushes to `develop` and `main`.
+- `npm run test:mutation` runs Stryker on every mutant except the static ones; `npm run test:mutation:changed [base]` only on the files changed since `base` (default `origin/develop`), which is what pull requests run; `npm run test:mutation:full` includes static mutants and runs nightly on `develop`, on pushes to `main` and on demand (`mutation.yml`, ADR 0005).
 - `npm run req:check` checks that the IDs declared in the phase READMEs have tests.
 - Before finishing a phase: `format:check`, `lint`, `typecheck`, `build`, the three test levels, `test:mutation` and `req:check`.
 

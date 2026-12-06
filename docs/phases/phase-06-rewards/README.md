@@ -109,7 +109,7 @@ On the host instead of compose: `npm run infra:up`, the migrations and seeds of 
   - The Rewards domain and application are held to 90%, like the other services.
 - **Mutation score (Stryker):**
   - **98.7%** on the Rewards domain and **96.8%** on its application layer; 98.8% on its in-memory adapters;
-  - 94.4% over everything mutated, in 19 minutes.
+  - 94.4% over everything mutated, in 19 minutes, before `develop` stopped mutating the in-memory adapters that only serve unit tests (ADR 0005); the Rewards ones are left out with them.
   - The survivors are equivalent: an empty title replaced before validation, a store lookup of an id that exists nowhere, and a `FAILED` check whose reason only a failed redemption has. One was not: the in-memory lookup by `Idempotency-Key` ignored the key and no test noticed; the store contract now looks up another key of the same customer.
 - **Seen failing:**
   - without `stock: { $gt: 0 }` the 10 simultaneous transactions take more than 3 units;
