@@ -192,6 +192,12 @@ describe('ComposeHome', () => {
 
       expect(home.recentPurchases).toEqual({ available: false });
       expect(home.balance).toEqual({ available: true, data: BALANCE });
+      expect(log.warnings).toEqual([
+        {
+          context: { section: 'recentPurchases', service: 'purchases', status },
+          message: 'home section unavailable',
+        },
+      ]);
     },
   );
 
@@ -203,6 +209,26 @@ describe('ComposeHome', () => {
     healthy(upstream).answer('rewards', reply);
 
     expect((await useCase().execute(request())).featuredRewards).toEqual({ available: false });
+    expect(log.warnings.map(({ message }) => message)).toEqual([
+      expect.stringMatching(/^home section unavailable/),
+    ]);
+  });
+
+  it('FR-GW06: a list section answered with a bare list instead of a page is unavailable', async () => {
+    healthy(upstream)
+      .answer('rewards', json(200, { items: [] }))
+      .answer('purchases', json(200, []));
+
+    const home = await useCase().execute(request());
+
+    expect(home.featuredRewards).toEqual({ available: true, data: [] });
+    expect(home.recentPurchases).toEqual({ available: false });
+    expect(log.warnings).toEqual([
+      {
+        context: { section: 'recentPurchases', service: 'purchases' },
+        message: 'home section unavailable: unexpected answer',
+      },
+    ]);
   });
 
   it.each([
@@ -254,7 +280,7 @@ describe('ComposeHome', () => {
 
     await expect(
       useCase().execute(request({ authorization: 'Bearer admin-token' })),
-    ).rejects.toThrow(ForbiddenError);
+    ).rejects.toThrow(new ForbiddenError('Only customers have a home.'));
     expect(upstream.received).toEqual([]);
   });
 

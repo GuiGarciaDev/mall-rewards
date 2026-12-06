@@ -10,7 +10,10 @@ const gateway: ApiDocument = {
   openapi: '3.0.0',
   info: { title: 'Mall Rewards — API', version: '1.0.0' },
   paths: { '/api/me/home': { get: { operationId: 'HomeController_home', tags: ['bff'] } } },
-  components: { securitySchemes: { bearer: { type: 'http', scheme: 'bearer' } } },
+  components: {
+    schemas: { HomeResponse: { type: 'object' } },
+    securitySchemes: { bearer: { type: 'http', scheme: 'bearer' } },
+  },
   tags: [{ name: 'bff' }],
 };
 
@@ -48,7 +51,10 @@ const purchases: ApiDocument = {
       ReviewResponse: { type: 'object' },
       PageQuery: { type: 'object', properties: { page: { type: 'integer' } } },
     },
-    securitySchemes: { bearer: { type: 'http', scheme: 'bearer' } },
+    securitySchemes: {
+      bearer: { type: 'http', scheme: 'bearer' },
+      apiKey: { type: 'apiKey', in: 'header', name: 'x-api-key' },
+    },
   },
   tags: [{ name: 'purchases' }],
 };
@@ -99,17 +105,22 @@ describe('gatewayPathOf', () => {
 });
 
 describe('mergeApiDocuments', () => {
-  const merged = mergeApiDocuments(
-    gateway,
-    [
-      { service: 'purchases', document: purchases },
-      { service: 'rewards', document: rewards },
-      { service: 'identity', document: identity },
-    ],
-    [],
-  );
+  // Merged inside each test, never while the tests are collected: Stryker activates a mutant only
+  // once a test starts, so a merge done earlier would run unmutated.
+  const merge = () =>
+    mergeApiDocuments(
+      gateway,
+      [
+        { service: 'purchases', document: purchases },
+        { service: 'rewards', document: rewards },
+        { service: 'identity', document: identity },
+      ],
+      [],
+    );
 
   it('FR-GW07: lists every path as the gateway serves it, its own first', () => {
+    const merged = merge();
+
     expect(Object.keys(pathsOf(merged))).toEqual([
       '/api/me/home',
       '/api/purchases',
@@ -121,7 +132,10 @@ describe('mergeApiDocuments', () => {
   });
 
   it('FR-GW07: namespaces schemas by service, so the same DTO name never collides', () => {
+    const merged = merge();
+
     expect(merged.components?.schemas).toEqual({
+      HomeResponse: { type: 'object' },
       'purchases.SubmitPurchaseRequest': { type: 'object' },
       'purchases.PurchaseResponse': {
         type: 'object',
@@ -134,6 +148,8 @@ describe('mergeApiDocuments', () => {
   });
 
   it('FR-GW07: points every reference of a service at its own namespaced schema', () => {
+    const merged = merge();
+
     const submit = merged.paths?.['/api/purchases']?.['post'];
     const catalog = merged.paths?.['/api/rewards/catalog']?.['get'];
 
@@ -161,6 +177,8 @@ describe('mergeApiDocuments', () => {
   });
 
   it('FR-GW07: prefixes operation ids with the service and leaves the gateway ones alone', () => {
+    const merged = merge();
+
     expect(
       Object.values(pathsOf(merged)).flatMap((operations) =>
         Object.values(operations).map(
@@ -178,10 +196,17 @@ describe('mergeApiDocuments', () => {
   });
 
   it('FR-GW07: keeps the gateway information and one copy of each tag and security scheme', () => {
+    const merged = merge();
+
     expect(merged).toMatchObject({
       openapi: '3.0.0',
       info: { title: 'Mall Rewards — API', version: '1.0.0' },
-      components: { securitySchemes: { bearer: { type: 'http', scheme: 'bearer' } } },
+      components: {
+        securitySchemes: {
+          bearer: { type: 'http', scheme: 'bearer' },
+          apiKey: { type: 'apiKey', in: 'header', name: 'x-api-key' },
+        },
+      },
     });
     expect(merged.tags).toEqual([{ name: 'bff' }, { name: 'purchases' }, { name: 'catalog' }]);
     expect(merged).not.toHaveProperty(UNAVAILABLE_SERVICES_FIELD);
@@ -197,16 +222,19 @@ describe('mergeApiDocuments', () => {
     ).toEqual(['wallet', 'rewards']);
   });
 
-  it('FR-GW07: leaves references outside the schemas and unknown schema names as they are', () => {
+  it('FR-GW07: leaves references outside the schemas, unknown schema names and other fields as they are', () => {
     const document: ApiDocument = {
+      components: { schemas: { Balance: { type: 'object' } } },
       paths: {
         '/wallet/me': {
+          description: null,
           get: {
             responses: {
               '200': { $ref: '#/components/responses/Ok' },
               '404': { schema: { $ref: '#/components/schemas/Missing' } },
+              '409': { $ref: 409 },
             },
-            summary: 'balance',
+            summary: '#/components/schemas/Balance',
             deprecated: false,
             servers: null,
           },
@@ -217,12 +245,14 @@ describe('mergeApiDocuments', () => {
     expect(
       mergeApiDocuments({}, [{ service: 'wallet', document }], []).paths?.['/api/wallet/me'],
     ).toEqual({
+      description: null,
       get: {
         responses: {
           '200': { $ref: '#/components/responses/Ok' },
           '404': { schema: { $ref: '#/components/schemas/Missing' } },
+          '409': { $ref: 409 },
         },
-        summary: 'balance',
+        summary: '#/components/schemas/Balance',
         deprecated: false,
         servers: null,
       },

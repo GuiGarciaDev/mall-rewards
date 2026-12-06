@@ -25,8 +25,7 @@ interface SectionSource {
 }
 
 const items = (body: unknown): unknown[] | undefined => {
-  const value =
-    typeof body === 'object' && body !== null ? (body as { items?: unknown }).items : null;
+  const value = (body as { items?: unknown } | null | undefined)?.items;
   return Array.isArray(value) ? value : undefined;
 };
 

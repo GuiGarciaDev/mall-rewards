@@ -77,22 +77,47 @@ describe('AggregateDocs', () => {
     ]);
   });
 
+  const failed = (error: unknown) => ({ service: 'wallet', err: error });
+  const timeout = new UpstreamTimeoutError('wallet');
+
   it.each([
-    ['fails', new UpstreamTimeoutError('wallet')],
-    ['answers 503', { status: 503, headers: {}, body: Buffer.alloc(0) }],
-    ['answers what is not JSON', { status: 200, headers: {}, body: Buffer.from('<html>') }],
-    ['answers a list', { status: 200, headers: {}, body: Buffer.from('[]') }],
-    ['answers null', { status: 200, headers: {}, body: Buffer.from('null') }],
-  ])('FR-GW07: a service that %s is listed as unavailable', async (_case, reply) => {
-    upstream.reply(document('/purchases'), reply);
+    ['fails', timeout, failed(timeout), 'service documentation unavailable'],
+    [
+      'answers 503',
+      { status: 503, headers: {}, body: Buffer.alloc(0) },
+      { service: 'wallet', status: 503 },
+      'service documentation unavailable',
+    ],
+    [
+      'answers what is not JSON',
+      { status: 200, headers: {}, body: Buffer.from('<html>') },
+      failed(expect.any(SyntaxError)),
+      'service documentation unavailable',
+    ],
+    [
+      'answers a list',
+      { status: 200, headers: {}, body: Buffer.from('[]') },
+      { service: 'wallet' },
+      'service documentation unavailable: not a document',
+    ],
+    [
+      'answers null',
+      { status: 200, headers: {}, body: Buffer.from('null') },
+      { service: 'wallet' },
+      'service documentation unavailable: not a document',
+    ],
+  ])(
+    'FR-GW07: a service that %s is listed as unavailable',
+    async (_case, reply, context, message) => {
+      upstream.reply(document('/purchases'), reply);
 
-    const merged = await useCase().execute(gateway);
+      const merged = await useCase().execute(gateway);
 
-    expect(pathsOf(merged)).toEqual(['/api/purchases']);
-    expect(merged[UNAVAILABLE_SERVICES_FIELD]).toEqual(['wallet']);
-    expect(log.warnings).toHaveLength(1);
-    expect(log.warnings[0]?.context).toMatchObject({ service: 'wallet' });
-  });
+      expect(pathsOf(merged)).toEqual(['/api/purchases']);
+      expect(merged[UNAVAILABLE_SERVICES_FIELD]).toEqual(['wallet']);
+      expect(log.warnings).toEqual([{ context, message }]);
+    },
+  );
 
   it('FR-GW07: reuses a complete document until it is a minute old', async () => {
     upstream.reply(document('/purchases'), document('/wallet/me'));

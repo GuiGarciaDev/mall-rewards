@@ -16,7 +16,7 @@ export class MeasuredUpstreamClient implements UpstreamClient {
     this.duration = metrics.histogram({
       name: 'gateway_upstream_request_duration_seconds',
       help: 'Duration of the calls from the gateway to each service, by status or failure.',
-      labelNames: ['service', 'outcome'],
+      labelNames: ['upstream', 'outcome'],
       buckets: LATENCY_BUCKETS,
     });
   }
@@ -27,13 +27,13 @@ export class MeasuredUpstreamClient implements UpstreamClient {
       const response = await this.inner.send(request, timeoutMs);
       const elapsedMs = this.now() - start;
       this.duration.observe(
-        { service: request.service, outcome: String(response.status) },
+        { upstream: request.service, outcome: String(response.status) },
         elapsedMs / 1000,
       );
       return { ...response, elapsedMs };
     } catch (error) {
       this.duration.observe(
-        { service: request.service, outcome: error instanceof Error ? error.name : 'Error' },
+        { upstream: request.service, outcome: error instanceof Error ? error.name : 'Error' },
         (this.now() - start) / 1000,
       );
       throw error;

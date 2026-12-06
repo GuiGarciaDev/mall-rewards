@@ -61,11 +61,11 @@ export async function createGatewayApp(
   metrics.gauge({
     name: 'gateway_circuit_state',
     help: 'The circuit breaker state of each service: 1 for the current state, 0 for the others.',
-    labelNames: ['service', 'state'],
+    labelNames: ['upstream', 'state'],
     collect() {
-      for (const [service, current] of calls.circuitStates()) {
+      for (const [upstream, current] of calls.circuitStates()) {
         for (const state of CIRCUIT_STATES) {
-          this.set({ service, state }, state === current ? 1 : 0);
+          this.set({ upstream, state }, state === current ? 1 : 0);
         }
       }
     },
