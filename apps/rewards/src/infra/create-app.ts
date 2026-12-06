@@ -4,6 +4,7 @@ import { remoteJwks } from '@mall/auth';
 import { configureHttpApp, setupOpenApi } from '@mall/http';
 import { type Clock, type IdGenerator, RandomIdGenerator, SystemClock } from '@mall/kernel';
 import { createLogger, type Logger, NestPinoLogger } from '@mall/logger';
+import { Metrics, useMetrics } from '@mall/observability';
 import {
   AmqpConnection,
   ConfirmPublisher,
@@ -35,9 +36,11 @@ import {
 } from './mongo/mongo-repositories';
 import { RedemptionTimeoutJob } from './redemption-timeout-job';
 import { RedisRedemptionLock } from './redis/redis-redemption-lock';
+import { redemptionOutcomes } from './redemption-metrics';
 import { RewardsModule } from './rewards.module';
 
 export interface InfrastructureOverrides {
+  metrics?: Metrics;
   logger?: Logger;
   clock?: Clock;
   ids?: IdGenerator;
@@ -62,6 +65,7 @@ export async function createRewardsApp(
 ): Promise<INestApplication> {
   const ids = overrides.ids ?? new RandomIdGenerator();
   const logger = overrides.logger ?? createLogger({ service: 'rewards', level: config.logLevel });
+  const metrics = overrides.metrics ?? new Metrics('rewards');
   const clock = overrides.clock ?? new SystemClock();
   const models = overrides.models ?? (await connectMongo(config.mongoUrl));
   const db = models.connection.db;
@@ -86,6 +90,7 @@ export async function createRewardsApp(
   const stores = new MongoStoreDirectory(models);
   const redemptions = new MongoRedemptions(models);
   const codes = overrides.codes ?? new CryptoVoucherCodes();
+  const outcomes = redemptionOutcomes(metrics);
 
   const connection = new AmqpConnection({ url: config.rabbitmqUrl }, logger);
   connection.onConnect((model) => declareTopology(model, REWARDS_TOPOLOGY));
@@ -109,6 +114,7 @@ export async function createRewardsApp(
         new ExpireOverdueRedemptions(redemptions, transactions, clock),
         logger,
         { intervalMs: config.redemption.sweepIntervalMs, batchSize: SWEEP_BATCH_SIZE },
+        outcomes,
       ),
     ],
     [
@@ -117,6 +123,7 @@ export async function createRewardsApp(
         dependencies,
         new ConfirmDebit(transactions, codes, ids, clock),
         new RejectDebit(transactions, clock),
+        outcomes,
       ),
     ],
   );
@@ -140,6 +147,7 @@ export async function createRewardsApp(
     }),
     { logger: new NestPinoLogger(logger) },
   );
+  useMetrics(app, metrics);
   configureHttpApp(app, { logger, idGenerator: ids, errorMapper: mapRewardsError });
   setupOpenApi(app, {
     title: 'Mall Rewards — Rewards',

@@ -17,6 +17,8 @@ const frameworkAndInfrastructurePackages = [
   'express',
   'class-validator',
   'class-transformer',
+  '@opentelemetry/*',
+  'prom-client',
 ];
 
 const coreLayerMessage =
@@ -60,6 +62,11 @@ export default defineConfig(
     rules: {
       '@typescript-eslint/no-require-imports': 'off',
     },
+  },
+  {
+    // k6 scripts run in k6's own runtime, not in Node.
+    files: ['load/**/*.js'],
+    languageOptions: { globals: { __ENV: 'readonly', __VU: 'readonly', __ITER: 'readonly' } },
   },
   {
     files: ['**/src/domain/**/*.ts', '**/src/application/**/*.ts'],

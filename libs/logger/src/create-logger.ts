@@ -1,3 +1,4 @@
+import { isSpanContextValid, trace } from '@opentelemetry/api';
 import pino, { type DestinationStream, type Level, type Logger } from 'pino';
 import { currentCorrelationId } from './correlation-context';
 import { maskCpf, sanitize } from './sanitize';
@@ -24,7 +25,14 @@ export function createLogger({ service, level = 'info', destination }: LoggerOpt
       },
       mixin: () => {
         const correlationId = currentCorrelationId();
-        return correlationId === undefined ? {} : { correlationId };
+        const span = trace.getActiveSpan()?.spanContext();
+        return {
+          ...(correlationId === undefined ? {} : { correlationId }),
+          // Lets a log line be found from its trace in Jaeger, and the other way round.
+          ...(span !== undefined && isSpanContextValid(span)
+            ? { traceId: span.traceId, spanId: span.spanId }
+            : {}),
+        };
       },
       hooks: {
         logMethod(args, method) {

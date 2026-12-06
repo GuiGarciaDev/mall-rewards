@@ -21,6 +21,7 @@ import type { ConfirmDebit, RejectDebit } from '../../application/redemptions';
 import type { SyncStore } from '../../application/stores';
 import { UnexpectedSagaMessageError } from '../../domain/errors';
 import { DEBITS_QUEUE, STORES_QUEUE } from './topology';
+import type { RedemptionOutcomes } from '../redemption-metrics';
 
 const IMMEDIATE_ATTEMPTS = 3;
 const BACKOFF = { baseMs: 200, maxMs: 2_000 };
@@ -91,6 +92,7 @@ export function debitsConsumer(
   dependencies: Dependencies,
   confirm: ConfirmDebit,
   reject: RejectDebit,
+  outcomes: RedemptionOutcomes,
 ): AmqpConsumer {
   return consumer(
     dependencies,
@@ -104,9 +106,14 @@ export function debitsConsumer(
         message: messageOf(envelope),
       };
       try {
-        await (envelope.eventType === PointsDebited.type
-          ? confirm.execute(input)
-          : reject.execute(input));
+        if (envelope.eventType === PointsDebited.type) {
+          const result = await confirm.execute(input);
+          if (result === 'issued' || result === 'cancelled') {
+            outcomes.record(result === 'issued' ? 'issued' : 'reversed');
+          }
+        } else if ((await reject.execute(input)) === 'failed') {
+          outcomes.record('insufficient_balance');
+        }
       } catch (error) {
         // No retry changes the state the redemption is in, nor makes an unknown one appear:
         // the Wallet only answers requests this service committed.

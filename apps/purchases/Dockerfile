@@ -16,6 +16,7 @@ COPY libs/http/package.json libs/http/
 COPY libs/kernel/package.json libs/kernel/
 COPY libs/logger/package.json libs/logger/
 COPY libs/messaging/package.json libs/messaging/
+COPY libs/observability/package.json libs/observability/
 COPY libs/testing/package.json libs/testing/
 
 FROM manifests AS build
@@ -58,6 +59,7 @@ COPY --from=build /repo/libs/http/dist libs/http/dist
 COPY --from=build /repo/libs/auth/dist libs/auth/dist
 COPY --from=build /repo/libs/contracts/dist libs/contracts/dist
 COPY --from=build /repo/libs/messaging/dist libs/messaging/dist
+COPY --from=build /repo/libs/observability/dist libs/observability/dist
 COPY --from=build /repo/apps/purchases/dist apps/purchases/dist
 USER node
 EXPOSE 3002

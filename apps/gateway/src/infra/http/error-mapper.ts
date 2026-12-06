@@ -2,6 +2,7 @@ import type { HttpException } from '@nestjs/common';
 import { ProblemException } from '@mall/http';
 import {
   CircuitOpenError,
+  ForbiddenError,
   MalformedPathError,
   RateLimitExceededError,
   RouteNotFoundError,
@@ -17,6 +18,9 @@ export function mapGatewayError(error: unknown): HttpException | undefined {
   }
   if (error instanceof UnauthenticatedError) {
     return new ProblemException(401, error.message, { headers: { 'WWW-Authenticate': 'Bearer' } });
+  }
+  if (error instanceof ForbiddenError) {
+    return new ProblemException(403, error.message);
   }
   if (error instanceof RouteNotFoundError) {
     return new ProblemException(404, error.message);

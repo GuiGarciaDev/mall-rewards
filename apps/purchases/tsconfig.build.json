@@ -30,6 +30,9 @@
     },
     {
       "path": "../../libs/messaging/tsconfig.build.json"
+    },
+    {
+      "path": "../../libs/observability/tsconfig.build.json"
     }
   ]
 }

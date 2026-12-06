@@ -47,7 +47,8 @@
     "test:mutation": "stryker run --ignoreStatic",
     "test:mutation:full": "stryker run",
     "test:mutation:changed": "tsx scripts/mutation/changed.ts",
-    "req:check": "tsx scripts/requirements/check.ts"
+    "req:check": "tsx scripts/requirements/check.ts",
+    "load": "tsx scripts/load.ts"
   },
   "devDependencies": {
     "@commitlint/cli": "^21.3.0",

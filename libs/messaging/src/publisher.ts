@@ -1,5 +1,6 @@
 import type { ConfirmChannel } from 'amqplib';
 import type { AmqpConnection } from './connection';
+import { inMessageSpan, publishParent } from './trace-context';
 
 export interface OutgoingMessage {
   exchange: string;
@@ -56,6 +57,25 @@ export class ConfirmPublisher implements MessagePublisher {
   }
 
   publish(message: OutgoingMessage): Promise<void> {
+    const destination = message.exchange === '' ? message.routingKey : message.exchange;
+    return inMessageSpan(
+      {
+        name: `${destination} publish`,
+        kind: 'producer',
+        parent: publishParent(message.headers),
+        attributes: {
+          'messaging.operation.type': 'send',
+          'messaging.destination.name': destination,
+          'messaging.rabbitmq.destination.routing_key': message.routingKey,
+          'messaging.message.id': message.messageId,
+          'mall.message_type': message.type,
+        },
+      },
+      (trace) => this.send({ ...message, headers: { ...message.headers, ...trace } }),
+    );
+  }
+
+  private send(message: OutgoingMessage): Promise<void> {
     const channel = this.channel;
     if (channel === undefined) {
       return Promise.reject(new BrokerUnavailableError());
