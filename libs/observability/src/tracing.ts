@@ -30,12 +30,13 @@ export function startTracing(
   serviceName: string,
   env: Readonly<Record<string, string | undefined>> = process.env,
 ): Tracing {
-  if (!env['OTEL_EXPORTER_OTLP_ENDPOINT'] || env['OTEL_SDK_DISABLED'] === 'true') {
+  const endpoint = env['OTEL_EXPORTER_OTLP_ENDPOINT'];
+  if (!endpoint || env['OTEL_SDK_DISABLED'] === 'true') {
     return { enabled: false, shutdown: () => Promise.resolve() };
   }
   const sdk = new NodeSDK({
     serviceName,
-    traceExporter: new OTLPTraceExporter(),
+    traceExporter: new OTLPTraceExporter({ url: new URL('v1/traces', `${endpoint}/`).href }),
     instrumentations: [
       new HttpInstrumentation({
         ignoreIncomingRequestHook: (request: IncomingMessage) => isUntracedRequest(request.url),

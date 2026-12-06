@@ -10,7 +10,7 @@ import {
   UserRegistered,
 } from '@mall/contracts';
 import { deadLetterQueueOf } from '@mall/messaging';
-import { eventually, FixedClock, startRabbitMq, startRedis } from '@mall/testing';
+import { eventually, FixedClock, metricSample, startRabbitMq, startRedis } from '@mall/testing';
 import type { StartedRabbitMQContainer } from '@testcontainers/rabbitmq';
 import type { StartedRedisContainer } from '@testcontainers/redis';
 import amqp, { type Channel, type ChannelModel, type GetMessage } from 'amqplib';
@@ -61,6 +61,12 @@ describe('the redemption saga', () => {
 
   const http = () => request(rewardsApp.getHttpServer());
   const as = (auth: string, call: request.Test) => call.set('Authorization', auth);
+
+  /** How many redemptions settled with this outcome, from the service's own /metrics (NFR-G17). */
+  async function settledAs(outcome: string): Promise<number> {
+    const { text } = await http().get('/metrics');
+    return metricSample(text, 'rewards_redemptions_settled_total', { outcome }) ?? 0;
+  }
 
   function publish<Contract extends MessageContract>(
     contract: Contract,
@@ -219,8 +225,9 @@ describe('the redemption saga', () => {
     clock.set(START);
   });
 
-  it('FR-RW05 FR-RW06 NFR-RW03: ten customers at once for a stock of three get exactly three vouchers', async () => {
+  it('FR-RW05 FR-RW06 NFR-RW03 NFR-G17: ten customers at once for a stock of three get exactly three vouchers', async () => {
     const rewardId = await createReward(3);
+    const issuedBefore = await settledAs('issued');
     const customers = await Promise.all(Array.from({ length: 10 }, () => customer(500)));
 
     const responses = await Promise.all(customers.map(({ auth }) => redeem(auth, rewardId)));
@@ -246,6 +253,9 @@ describe('the redemption saga', () => {
       ...Array.from({ length: 3 }, () => 500 - COST),
       ...Array.from({ length: 7 }, () => 500),
     ]);
+    await eventually(async () => {
+      expect(await settledAs('issued')).toBe(issuedBefore + 3);
+    });
   });
 
   it('NFR-RW04: the same key sent twice at once makes one redemption and one debit', async () => {
@@ -270,9 +280,10 @@ describe('the redemption saga', () => {
     await expect(entriesOf(ana.id)).resolves.toEqual(['ADJUSTMENT 500', `DEBIT -${String(COST)}`]);
   });
 
-  it('FR-RW07: a balance short of the cost fails the redemption and gives the unit back', async () => {
+  it('FR-RW07 NFR-G17: a balance short of the cost fails the redemption and gives the unit back', async () => {
     const rewardId = await createReward(1);
     const ana = await customer(COST - 1);
+    const failedBefore = await settledAs('insufficient_balance');
 
     const response = await redeem(ana.auth, rewardId);
 
@@ -284,11 +295,18 @@ describe('the redemption saga', () => {
     await expect(stockOf(rewardId)).resolves.toBe(1);
     await expect(rewards.models.vouchers.countDocuments({ customerId: ana.id })).resolves.toBe(0);
     await expect(balanceOf(ana.id)).resolves.toBe(COST - 1);
+    await eventually(async () => {
+      expect(await settledAs('insufficient_balance')).toBe(failedBefore + 1);
+    });
   });
 
-  it('FR-RW08: with the Wallet away the redemption times out; its late debit is then reversed', async () => {
+  it('FR-RW08 NFR-G17: with the Wallet away the redemption times out; its late debit is then reversed', async () => {
     const rewardId = await createReward(1);
     const ana = await customer(500);
+    const [timedOutBefore, reversedBefore] = [
+      await settledAs('timeout'),
+      await settledAs('reversed'),
+    ];
     await walletApp.close();
 
     const response = await redeem(ana.auth, rewardId);
@@ -324,6 +342,12 @@ describe('the redemption saga', () => {
     await expect(outboxTypes(rewards.models)).resolves.toEqual(
       expect.arrayContaining(['DebitRequested', 'RedemptionCancelled']),
     );
+    await eventually(async () => {
+      expect(await settledAs('timeout')).toBe(timedOutBefore + 1);
+    });
+    await eventually(async () => {
+      expect(await settledAs('reversed')).toBe(reversedBefore + 1);
+    });
   });
 
   it('FR-RW07: a debit for a redemption that failed for the balance goes to the DLQ', async () => {

@@ -13,6 +13,7 @@ module.exports = createJestConfig('unit', {
     // Covered by integration tests: they only make sense against real containers or processes.
     '!libs/testing/src/containers/start-*.ts',
     '!scripts/setup.ts',
+    '!scripts/load.ts',
     '!scripts/rotate-identity-key.ts',
     '!scripts/requirements/check.ts',
     '!scripts/mutation/changed.ts',

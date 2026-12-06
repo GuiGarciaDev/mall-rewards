@@ -1,6 +1,8 @@
 import type { INestApplication } from '@nestjs/common';
 import { Controller, Get, NotFoundException, Param } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
+import { trace } from '@opentelemetry/api';
+import express, { type NextFunction, type Request, type Response } from 'express';
 import request from 'supertest';
 import { httpMetrics, metricsEndpoint, routeOf, UNMATCHED_ROUTE, useMetrics } from './http-metrics';
 import { Metrics } from './metrics';
@@ -57,6 +59,15 @@ describe('startTracing', () => {
     const tracing = startTracing('test', {});
 
     expect(tracing.enabled).toBe(false);
+    await expect(tracing.shutdown()).resolves.toBeUndefined();
+  });
+
+  // The span is never ended, so shutting down has nothing to send to the unused port.
+  it('NFR-G16: with an OTLP endpoint, registers a tracer that records spans', async () => {
+    const tracing = startTracing('test', { OTEL_EXPORTER_OTLP_ENDPOINT: 'http://127.0.0.1:9' });
+
+    expect(tracing.enabled).toBe(true);
+    expect(trace.getTracer('test').startSpan('work').isRecording()).toBe(true);
     await expect(tracing.shutdown()).resolves.toBeUndefined();
   });
 
@@ -200,6 +211,26 @@ describe('httpMetrics and metricsEndpoint', () => {
     const { text } = await request(app.getHttpServer()).get('/metrics');
 
     expect(text).not.toMatch(/http_server_request_duration_seconds_count\{/);
+  });
+});
+
+describe('metricsEndpoint without its registry', () => {
+  it('NFR-G17: passes a failure to read the registry on to the error handler', async () => {
+    const failing = Object.assign(new Metrics('svc'), {
+      exposition: () => Promise.reject(new Error('registry unavailable')),
+    });
+    const app = express();
+    app.use('/metrics', metricsEndpoint(failing));
+    // Express tells an error handler by its four parameters.
+    // eslint-disable-next-line @typescript-eslint/no-unused-vars
+    app.use((error: Error, _request: Request, response: Response, _next: NextFunction) => {
+      response.status(500).json({ error: error.message });
+    });
+
+    const response = await request(app).get('/metrics');
+
+    expect(response.status).toBe(500);
+    expect(response.body).toEqual({ error: 'registry unavailable' });
   });
 });
 

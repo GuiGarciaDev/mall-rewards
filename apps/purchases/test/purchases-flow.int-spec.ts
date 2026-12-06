@@ -9,7 +9,9 @@ import {
 import { deadLetterQueueOf } from '@mall/messaging';
 import {
   eventually,
+  FAKE_SEFAZ_START_TIMEOUT_MS,
   FixedClock,
+  metricSample,
   startFakeSefaz,
   type StartedFakeSefaz,
   startRabbitMq,
@@ -65,6 +67,12 @@ describe('purchase validation through the broker and fake-sefaz', () => {
   const submit = (invoice: string) =>
     http().post('/purchases').set('Authorization', customer.auth).send({ invoice });
   const asAdmin = (call: request.Test) => call.set('Authorization', adminAuth);
+
+  /** Validations that moved a purchase to this status, from the service's own /metrics (NFR-G17). */
+  async function validatedAs(outcome: string): Promise<number> {
+    const { text } = await http().get('/metrics');
+    return metricSample(text, 'purchases_validations_total', { outcome }) ?? 0;
+  }
 
   async function seedKey(scenario: string): Promise<string> {
     const invoices = (await (await fetch(`${sefaz.url}/_admin/invoices`)).json()) as {
@@ -168,7 +176,7 @@ describe('purchase validation through the broker and fake-sefaz', () => {
         ),
       },
     );
-  });
+  }, FAKE_SEFAZ_START_TIMEOUT_MS);
 
   afterAll(async () => {
     await app.close();
@@ -188,8 +196,9 @@ describe('purchase validation through the broker and fake-sefaz', () => {
     customer = await registerCustomer(CPF);
   });
 
-  it('FR-ID12 FR-PU04 FR-PU05 FR-PU14: a valid invoice is approved and PurchaseApproved published', async () => {
+  it('FR-ID12 FR-PU04 FR-PU05 FR-PU14 NFR-G17: a valid invoice is approved and PurchaseApproved published', async () => {
     const storeId = await registerStore(STORE_CNPJ);
+    const approvedBefore = await validatedAs('APPROVED');
 
     const { body } = await submit(await seedKey('approved-with-customer-cpf'));
 
@@ -209,10 +218,14 @@ describe('purchase validation through the broker and fake-sefaz', () => {
     });
     expect(await events('ValidatePurchase')).toHaveLength(1);
     expect(await events('StoreRegistered')).toHaveLength(1);
+    await eventually(async () => {
+      expect(await validatedAs('APPROVED')).toBe(approvedBefore + 1);
+    });
   });
 
-  it('FR-PU06 FR-PU14: an invoice of another CPF is rejected and PurchaseRejected published', async () => {
+  it('FR-PU06 FR-PU14 NFR-G17: an invoice of another CPF is rejected and PurchaseRejected published', async () => {
     await registerStore(STORE_CNPJ);
+    const rejectedBefore = await validatedAs('REJECTED');
 
     const { body } = await submit(await seedKey('cpf-mismatch'));
 
@@ -223,6 +236,9 @@ describe('purchase validation through the broker and fake-sefaz', () => {
       expect(await events('PurchaseRejected')).toMatchObject([
         { payload: { purchaseId: body.id, reason: 'CPF_MISMATCH' } },
       ]);
+    });
+    await eventually(async () => {
+      expect(await validatedAs('REJECTED')).toBe(rejectedBefore + 1);
     });
   });
 

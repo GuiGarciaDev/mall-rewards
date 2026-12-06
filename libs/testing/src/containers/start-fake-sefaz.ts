@@ -10,6 +10,12 @@ export interface StartedFakeSefaz {
   url: string;
 }
 
+/**
+ * For the hook that starts fake-sefaz. Building its image after a change to a Dockerfile or a
+ * library, while every other suite starts its own containers, takes longer than a test may.
+ */
+export const FAKE_SEFAZ_START_TIMEOUT_MS = 600_000;
+
 let built: Promise<GenericContainer> | undefined;
 
 /** Builds the fake-sefaz image from its Dockerfile once per test file and starts a container. */

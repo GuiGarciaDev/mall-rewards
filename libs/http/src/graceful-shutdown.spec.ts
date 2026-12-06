@@ -140,15 +140,23 @@ describe('installGracefulShutdown', () => {
     expect(processLike.exits).toEqual([0]);
   });
 
-  it('NFR-G19: exits 1 and logs the error when closing fails', async () => {
-    const { processLike, destination } = setup(() => Promise.reject(new Error('stuck relay')));
+  it('NFR-G19: exits 1 and logs the error when closing fails, and the deadline adds nothing', async () => {
+    const { processLike, timers, destination } = setup(() =>
+      Promise.reject(new Error('stuck relay')),
+    );
 
     processLike.send('SIGTERM');
 
     await expect(processLike.exitedWith).resolves.toBe(1);
+    timers.fireAll();
+    expect(processLike.exits).toEqual([1]);
     expect(destination.records()).toEqual(
       expect.arrayContaining([
-        expect.objectContaining({ level: 'error', message: 'shutdown failed' }),
+        expect.objectContaining({
+          level: 'error',
+          message: 'shutdown failed',
+          err: expect.objectContaining({ message: 'stuck relay' }) as unknown,
+        }),
       ]),
     );
   });

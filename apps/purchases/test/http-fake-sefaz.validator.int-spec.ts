@@ -1,4 +1,9 @@
-import { FixedClock, startFakeSefaz, type StartedFakeSefaz } from '@mall/testing';
+import {
+  FAKE_SEFAZ_START_TIMEOUT_MS,
+  FixedClock,
+  startFakeSefaz,
+  type StartedFakeSefaz,
+} from '@mall/testing';
 import { InvoiceKey } from '../src/domain/invoice-key';
 import {
   DEFAULT_SEFAZ_SETTINGS,
@@ -13,7 +18,7 @@ let clock: FixedClock;
 
 beforeAll(async () => {
   sefaz = await startFakeSefaz();
-});
+}, FAKE_SEFAZ_START_TIMEOUT_MS);
 
 afterAll(async () => {
   await sefaz.container.stop();
