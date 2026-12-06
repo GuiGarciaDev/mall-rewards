@@ -18,7 +18,7 @@ import {
 const SUBMITTED_AT = new Date('2026-12-10T15:00:00.000Z');
 const LATER = new Date('2026-12-10T15:05:00.000Z');
 const ISSUED_AT = new Date('2026-12-09T12:00:00.000Z');
-const reference = InvoiceReference.fromKey(InvoiceKey.parse(buildKey()));
+const aReference = () => InvoiceReference.fromKey(InvoiceKey.parse(buildKey()));
 
 const DECISIONS: Record<Exclude<PurchaseStatus, 'PENDING'>, ValidationDecision> = {
   APPROVED: {
@@ -60,7 +60,7 @@ function purchaseIn(status: PurchaseStatus, overrides: Partial<PurchaseProps> = 
     ...Purchase.submit({
       id: 'purchase-1',
       customerId: 'customer-1',
-      reference,
+      reference: aReference(),
       now: SUBMITTED_AT,
     }).toProps(),
     status,
@@ -70,6 +70,7 @@ function purchaseIn(status: PurchaseStatus, overrides: Partial<PurchaseProps> = 
 
 describe('Purchase', () => {
   it('FR-PU03: a submitted purchase starts PENDING with nothing decided yet', () => {
+    const reference = aReference();
     const purchase = Purchase.submit({
       id: 'purchase-1',
       customerId: 'customer-1',
@@ -290,10 +291,11 @@ describe('Purchase', () => {
     });
 
     it.each([
-      ['no store', { storeId: null, amount: Money.fromCents(1_000) }],
-      ['no amount', { storeId: 'store-1', amount: null }],
-      ['neither', {}],
-    ])('FR-PU09: an approval with %s is refused', (_case, missing) => {
+      ['no store', () => ({ storeId: null, amount: Money.fromCents(1_000) })],
+      ['no amount', () => ({ storeId: 'store-1', amount: null })],
+      ['neither', () => ({})],
+    ])('FR-PU09: an approval with %s is refused', (_case, build) => {
+      const missing = build();
       const purchase = purchaseIn(PurchaseStatus.UNDER_REVIEW);
 
       expect(() => {

@@ -11,39 +11,41 @@ import {
 describe('gateway errors', () => {
   it.each([
     [
-      new MalformedPathError(),
       'MalformedPathError',
+      () => new MalformedPathError(),
       'The request path contains dot segments or encoded separators.',
     ],
-    [new RouteNotFoundError(), 'RouteNotFoundError', 'No service handles this path.'],
+    ['RouteNotFoundError', () => new RouteNotFoundError(), 'No service handles this path.'],
     [
-      new RateLimitExceededError(5),
       'RateLimitExceededError',
+      () => new RateLimitExceededError(5),
       'Too many requests. Try again later.',
     ],
     [
-      new ServiceNotConfiguredError('wallet'),
       'ServiceNotConfiguredError',
+      () => new ServiceNotConfiguredError('wallet'),
       'The wallet service is not available.',
     ],
     [
-      new CircuitOpenError('purchases', 3),
       'CircuitOpenError',
+      () => new CircuitOpenError('purchases', 3),
       'The purchases service is temporarily unavailable.',
     ],
     [
-      new UpstreamTimeoutError('identity'),
       'UpstreamTimeoutError',
+      () => new UpstreamTimeoutError('identity'),
       'The identity service did not respond in time.',
     ],
     [
-      new UpstreamUnreachableError('rewards'),
       'UpstreamUnreachableError',
+      () => new UpstreamUnreachableError('rewards'),
       'The rewards service could not be reached.',
     ],
   ])(
     'NFR-G20: %s carries the detail shown to the client',
-    (error: Error, name: string, message: string) => {
+    (name: string, build: () => Error, message: string) => {
+      const error = build();
+
       expect(error.name).toBe(name);
       expect(error.message).toBe(message);
     },

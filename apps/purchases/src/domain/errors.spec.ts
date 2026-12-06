@@ -1,4 +1,5 @@
 import {
+  type DomainError,
   InvalidAmountError,
   InvalidCnpjError,
   InvalidInvoiceKeyError,
@@ -13,62 +14,67 @@ import {
 describe('domain errors', () => {
   it.each([
     [
-      new InvalidInvoiceKeyError('it must have 44 digits'),
       'InvalidInvoiceKeyError',
+      () => new InvalidInvoiceKeyError('it must have 44 digits'),
       'INVALID_INVOICE_KEY',
       'The access key is invalid: it must have 44 digits.',
     ],
     [
-      new InvalidQrCodeError('it has no p parameter'),
       'InvalidQrCodeError',
+      () => new InvalidQrCodeError('it has no p parameter'),
       'INVALID_QR_CODE',
       'The QR code is invalid: it has no p parameter.',
     ],
-    [new InvalidCnpjError(), 'InvalidCnpjError', 'INVALID_CNPJ', 'The CNPJ is invalid.'],
+    ['InvalidCnpjError', () => new InvalidCnpjError(), 'INVALID_CNPJ', 'The CNPJ is invalid.'],
     [
-      new InvalidAmountError(),
       'InvalidAmountError',
+      () => new InvalidAmountError(),
       'INVALID_AMOUNT',
       'The amount must be a non-negative whole number of cents.',
     ],
     [
-      new InvalidStatusTransitionError('APPROVED', 'REJECTED'),
       'InvalidStatusTransitionError',
+      () => new InvalidStatusTransitionError('APPROVED', 'REJECTED'),
       'INVALID_STATUS_TRANSITION',
       'A purchase cannot move from APPROVED to REJECTED.',
     ],
     [
-      new ReviewReasonRequiredError(),
       'ReviewReasonRequiredError',
+      () => new ReviewReasonRequiredError(),
       'REVIEW_REASON_REQUIRED',
       'A review decision needs a reason.',
     ],
     [
-      new ReviewApprovalIncompleteError(),
       'ReviewApprovalIncompleteError',
+      () => new ReviewApprovalIncompleteError(),
       'REVIEW_APPROVAL_INCOMPLETE',
       'An approval needs a registered store and the amount of the invoice.',
     ],
     [
-      new InvalidStoreNameError(),
       'InvalidStoreNameError',
+      () => new InvalidStoreNameError(),
       'INVALID_STORE_NAME',
       'The store name must have 1 to 120 characters.',
     ],
     [
-      new InvalidStoreCategoryError('PETS'),
       'InvalidStoreCategoryError',
+      () => new InvalidStoreCategoryError('PETS'),
       'INVALID_STORE_CATEGORY',
       'The store category PETS does not exist.',
     ],
-  ])('NFR-G20: %s carries a stable code and message', (error, name, code, message) => {
-    expect({ name: error.name, code: error.code, message: error.message }).toEqual({
-      name,
-      code,
-      message,
-    });
-    expect(error).toBeInstanceOf(Error);
-  });
+  ])(
+    'NFR-G20: %s carries a stable code and message',
+    (name, build: () => DomainError, code, message) => {
+      const error = build();
+
+      expect({ name: error.name, code: error.code, message: error.message }).toEqual({
+        name,
+        code,
+        message,
+      });
+      expect(error).toBeInstanceOf(Error);
+    },
+  );
 
   it('FR-PU03 FR-PU08b: keeps the reason and the transition for the API to report', () => {
     expect(new InvalidInvoiceKeyError('x').reason).toBe('x');

@@ -84,12 +84,12 @@ describe('access key generator', () => {
   });
 
   it.each([
-    '',
-    '3526121122233300018165001000000123112345678',
-    `${'1'.repeat(43)}a`,
-    `x${buildAccessKey(FIELDS)}`,
-    `${buildAccessKey(FIELDS)}0`,
-  ])('FR-FS04: a key that is not 44 digits is not valid (%s)', (key) => {
-    expect(isValidAccessKey(key)).toBe(false);
+    ['an empty key', () => ''],
+    ['43 digits', () => '3526121122233300018165001000000123112345678'],
+    ['a letter', () => `${'1'.repeat(43)}a`],
+    ['text before a valid key', () => `x${buildAccessKey(FIELDS)}`],
+    ['a digit after a valid key', () => `${buildAccessKey(FIELDS)}0`],
+  ])('FR-FS04: a key that is not 44 digits is not valid (%s)', (_case, key) => {
+    expect(isValidAccessKey(key())).toBe(false);
   });
 });

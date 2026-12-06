@@ -10,24 +10,45 @@ import {
 
 describe('domain errors', () => {
   it.each([
-    [new InvalidRewardError('why'), 'INVALID_REWARD', 'Invalid reward: why.'],
     [
-      new RewardNotAvailableError(),
+      'InvalidRewardError',
+      () => new InvalidRewardError('why'),
+      'INVALID_REWARD',
+      'Invalid reward: why.',
+    ],
+    [
+      'RewardNotAvailableError',
+      () => new RewardNotAvailableError(),
       'REWARD_NOT_AVAILABLE',
       'The reward is not available for redemption.',
     ],
-    [new OutOfStockError(), 'OUT_OF_STOCK', 'The reward is out of stock.'],
-    [new VoucherAlreadyUsedError(), 'VOUCHER_ALREADY_USED', 'The voucher was already used.'],
-    [new VoucherExpiredError(), 'VOUCHER_EXPIRED', 'The voucher has expired.'],
+    ['OutOfStockError', () => new OutOfStockError(), 'OUT_OF_STOCK', 'The reward is out of stock.'],
     [
-      new UnexpectedSagaMessageError('why'),
+      'VoucherAlreadyUsedError',
+      () => new VoucherAlreadyUsedError(),
+      'VOUCHER_ALREADY_USED',
+      'The voucher was already used.',
+    ],
+    [
+      'VoucherExpiredError',
+      () => new VoucherExpiredError(),
+      'VOUCHER_EXPIRED',
+      'The voucher has expired.',
+    ],
+    [
+      'UnexpectedSagaMessageError',
+      () => new UnexpectedSagaMessageError('why'),
       'UNEXPECTED_SAGA_MESSAGE',
       'Unexpected saga message: why.',
     ],
-  ])('%p has its code, message and name', (error: DomainError, code, message) => {
+  ])('%s has its name, code and message', (name, build: () => DomainError, code, message) => {
+    const error = build();
+
     expect(error).toBeInstanceOf(DomainError);
-    expect(error.code).toBe(code);
-    expect(error.message).toBe(message);
-    expect(error.name).toBe(error.constructor.name);
+    expect({ name: error.name, code: error.code, message: error.message }).toEqual({
+      name,
+      code,
+      message,
+    });
   });
 });
