@@ -40,6 +40,11 @@ server {
 
     error_page 429 = @too_many_requests;
 
+    # Scraped by Prometheus on the backend network, never from outside.
+    location ^~ /metrics {
+        return 404;
+    }
+
     location / {
         limit_req zone=per_address burst=40 nodelay;
 
@@ -61,4 +66,36 @@ server {
         default_type application/problem+json;
         return 429 '{"type":"about:blank","title":"Too Many Requests","status":429,"detail":"Too many requests from this address."}';
     }
+}
+
+# Grafana (NFR-G17) on a listener of its own, so the operators' interface never shares a host and
+# port with the public API. Grafana asks for its own login.
+server {
+    listen 8444 ssl;
+    http2 on;
+
+    ssl_certificate /etc/nginx/certs/server.crt;
+    ssl_certificate_key /etc/nginx/certs/server.key;
+    ssl_protocols TLSv1.2 TLSv1.3;
+    ssl_prefer_server_ciphers off;
+
+    add_header Strict-Transport-Security 'max-age=31536000' always;
+
+    location / {
+        limit_req zone=per_address burst=40 nodelay;
+
+        proxy_pass http://grafana:3000;
+        proxy_http_version 1.1;
+        proxy_set_header Host $http_host;
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        # Grafana Live keeps a WebSocket open.
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection $connection_upgrade;
+    }
+}
+
+map $http_upgrade $connection_upgrade {
+    default upgrade;
+    '' close;
 }

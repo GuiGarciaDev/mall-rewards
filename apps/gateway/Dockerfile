@@ -47,6 +47,7 @@ COPY --from=build /repo/libs/http/dist libs/http/dist
 COPY --from=build /repo/libs/auth/dist libs/auth/dist
 COPY --from=build /repo/libs/contracts/dist libs/contracts/dist
 COPY --from=build /repo/libs/messaging/dist libs/messaging/dist
+COPY --from=build /repo/libs/observability/dist libs/observability/dist
 COPY --from=build /repo/apps/gateway/dist apps/gateway/dist
 USER node
 EXPOSE 3000
