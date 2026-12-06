@@ -17,6 +17,8 @@ const frameworkAndInfrastructurePackages = [
   'express',
   'class-validator',
   'class-transformer',
+  '@opentelemetry/*',
+  'prom-client',
 ];
 
 const coreLayerMessage =

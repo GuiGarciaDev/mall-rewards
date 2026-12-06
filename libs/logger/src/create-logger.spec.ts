@@ -1,4 +1,6 @@
 import { setImmediate as nextTick } from 'node:timers/promises';
+import { SpanRecorder } from '@mall/testing';
+import { trace } from '@opentelemetry/api';
 import { runWithCorrelationId } from './correlation-context';
 import { createLogger } from './create-logger';
 import { MemoryDestination } from './testing/memory-destination';
@@ -51,6 +53,27 @@ describe('createLogger', () => {
       third: 'corr-b',
       outside: undefined,
     });
+  });
+
+  it('NFR-G16: adds the trace and span ids of the active span, and nothing outside one', async () => {
+    const spans = new SpanRecorder();
+    try {
+      const { destination, logger } = setup();
+
+      const ids = trace.getTracer('test').startActiveSpan('work', (span) => {
+        logger.info('inside');
+        span.end();
+        return span.spanContext();
+      });
+      logger.info('outside');
+
+      const [inside, outside] = destination.records();
+      expect(inside).toMatchObject({ traceId: ids.traceId, spanId: ids.spanId });
+      expect(outside).not.toHaveProperty('traceId');
+      expect(outside).not.toHaveProperty('spanId');
+    } finally {
+      await spans.stop();
+    }
   });
 
   it('NFR-G13: redacts passwords and tokens at any depth, including inside arrays', () => {

@@ -16,6 +16,7 @@ COPY libs/http/package.json libs/http/
 COPY libs/kernel/package.json libs/kernel/
 COPY libs/logger/package.json libs/logger/
 COPY libs/messaging/package.json libs/messaging/
+COPY libs/observability/package.json libs/observability/
 COPY libs/testing/package.json libs/testing/
 
 FROM manifests AS build

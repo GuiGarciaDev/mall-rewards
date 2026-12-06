@@ -8,4 +8,5 @@ export * from './mongo-outbox';
 export * from './postgres-outbox';
 export * from './publisher';
 export * from './topology';
+export * from './trace-context';
 export * from './runtime';
