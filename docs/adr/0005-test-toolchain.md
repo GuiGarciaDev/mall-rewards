@@ -37,7 +37,7 @@ So the full run left the pull request:
 - **Pull requests mutate only the files they change** (`npm run test:mutation:changed`): the mutable files in `git diff <base>...HEAD`, plus the source file of every changed test. Static mutants are skipped. The 80% threshold still breaks the build.
 - **The full run, static mutants included** (`npm run test:mutation:full`), is the `mutation.yml` workflow: every night on `develop`, on every push to `main` (the release gate), and on demand. The constants that static mutants cover carry rules (the CPF, CNPJ and email patterns, the public routes, the 30-day window), so they are still measured.
 - **`npm run test:mutation`** runs every mutant except the static ones, for a local check before finishing a phase.
-- **The in-memory adapters of Purchases and Wallet are not mutated.** They exist only for the unit tests, and the contract suites shared with the Postgres adapters check them. The gateway's in-memory rate limit counter and revocation store stay: they run in production when Redis is down.
+- **The in-memory adapters of Purchases, Wallet and Rewards are not mutated.** They exist only for the unit tests, and the contract suites shared with the Postgres and MongoDB adapters check them. The gateway's in-memory rate limit counter and revocation store stay: they run in production when Redis is down.
 
 Rejected:
 

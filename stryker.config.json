@@ -24,7 +24,7 @@
     "!**/*.int-spec.ts",
     "!**/*.e2e-spec.ts",
     "!**/index.ts",
-    "!libs/messaging/src/{amqp-consumer,connection,postgres-outbox,publisher,runtime,topology}.ts",
+    "!libs/messaging/src/{amqp-consumer,connection,mongo-outbox,postgres-outbox,publisher,runtime,topology}.ts",
     "!libs/testing/src/containers/start-*.ts"
   ],
   "ignorePatterns": ["docs", ".github", "reports", "coverage", "**/dist"],

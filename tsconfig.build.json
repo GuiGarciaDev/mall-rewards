@@ -39,6 +39,9 @@
     },
     {
       "path": "apps/wallet/tsconfig.build.json"
+    },
+    {
+      "path": "apps/rewards/tsconfig.build.json"
     }
   ]
 }

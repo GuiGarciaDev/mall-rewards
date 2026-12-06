@@ -1,7 +1,7 @@
 import type { Envelope } from '@mall/contracts';
 import type { Clock } from '@mall/kernel';
 import type { MessagingLogger } from './logger';
-import type { OutboxEntry, SqlClient, TransactionRunner } from './outbox';
+import type { OutboxEntry, OutboxStore, SqlClient, TransactionRunner } from './outbox';
 import type { MessagePublisher, OutgoingMessage } from './publisher';
 
 /**
@@ -35,7 +35,7 @@ CREATE TABLE "processed_messages" (
  * Writes messages to the outbox table in the caller's transaction, so they exist if and only if the
  * state change that produced them was committed (NFR-G09).
  */
-export class PostgresOutbox {
+export class PostgresOutbox implements OutboxStore<SqlClient> {
   constructor(private readonly clock: Clock) {}
 
   async add(client: SqlClient, entries: readonly OutboxEntry[]): Promise<void> {

@@ -116,6 +116,32 @@ services:
     networks:
       - backend
 
+  redis-rewards:
+    image: redis:8-alpine
+    # Redemption locks only (ADR 0019): short-lived, never persisted, and a full instance refuses
+    # a lock rather than evicting one held; the unique index still guards a refused lock.
+    command:
+      - redis-server
+      - --requirepass
+      - ${REWARDS_REDIS_PASSWORD}
+      - --maxmemory
+      - 32mb
+      - --maxmemory-policy
+      - noeviction
+      - --save
+      - ''
+      - --appendonly
+      - 'no'
+    healthcheck:
+      test: ['CMD-SHELL', 'REDISCLI_AUTH="$$REDIS_PASSWORD" redis-cli ping | grep -q PONG']
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    environment:
+      REDIS_PASSWORD: ${REWARDS_REDIS_PASSWORD}
+    networks:
+      - backend
+
   rabbitmq:
     image: rabbitmq:4-management-alpine
     environment:
@@ -287,6 +313,48 @@ services:
     networks:
       - backend
 
+  # Creates the collections with their validator and the indexes, then exits (NFR-G30).
+  rewards-migrate:
+    build:
+      context: .
+      dockerfile: apps/rewards/Dockerfile
+    image: mall-rewards/rewards:local
+    command: ['node', 'apps/rewards/dist/migrate.js']
+    environment:
+      REWARDS_MONGO_URL: mongodb://mongo:27017/rewards?replicaSet=rs0
+    depends_on:
+      mongo:
+        condition: service_healthy
+    networks:
+      - backend
+
+  # The HTTP API, the consumers of stores and debits, the outbox relay and the timeout job.
+  rewards:
+    build:
+      context: .
+      dockerfile: apps/rewards/Dockerfile
+    image: mall-rewards/rewards:local
+    environment:
+      REWARDS_MONGO_URL: mongodb://mongo:27017/rewards?replicaSet=rs0
+      REWARDS_REDIS_URL: redis://:${REWARDS_REDIS_PASSWORD}@redis-rewards:6379
+      REWARDS_RABBITMQ_URL: amqp://${RABBITMQ_USER}:${RABBITMQ_PASSWORD}@rabbitmq:5672
+      REWARDS_JWKS_URL: http://identity:3001/.well-known/jwks.json
+      REDEMPTION_TIMEOUT_MS: ${REDEMPTION_TIMEOUT_MS}
+      JWT_ISSUER: ${JWT_ISSUER}
+      JWT_AUDIENCE: ${JWT_AUDIENCE}
+      LOG_LEVEL: ${LOG_LEVEL}
+    depends_on:
+      rewards-migrate:
+        condition: service_completed_successfully
+      identity:
+        condition: service_healthy
+      redis-rewards:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    networks:
+      - backend
+
   gateway:
     build:
       context: .
@@ -298,6 +366,7 @@ services:
       IDENTITY_URL: http://identity:3001
       PURCHASES_URL: http://purchases:3002
       WALLET_URL: http://wallet:3003
+      REWARDS_URL: http://rewards:3004
       JWT_ISSUER: ${JWT_ISSUER}
       JWT_AUDIENCE: ${JWT_AUDIENCE}
       GATEWAY_CORS_ORIGINS: ${GATEWAY_CORS_ORIGINS}
@@ -311,6 +380,8 @@ services:
       purchases:
         condition: service_healthy
       wallet:
+        condition: service_healthy
+      rewards:
         condition: service_healthy
       redis-gateway:
         condition: service_healthy
