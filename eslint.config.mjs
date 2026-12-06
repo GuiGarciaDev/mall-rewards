@@ -69,6 +69,13 @@ export default defineConfig(
     languageOptions: { globals: { __ENV: 'readonly', __VU: 'readonly', __ITER: 'readonly' } },
   },
   {
+    // These scripts write SVG markup, where coordinates are numbers by nature.
+    files: ['scripts/readme/**/*.ts'],
+    rules: {
+      '@typescript-eslint/restrict-template-expressions': ['error', { allowNumber: true }],
+    },
+  },
+  {
     files: ['**/src/domain/**/*.ts', '**/src/application/**/*.ts'],
     rules: {
       'no-restricted-syntax': [
