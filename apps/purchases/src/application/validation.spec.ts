@@ -25,7 +25,6 @@ const CUSTOMER_ID = '00000000-0000-4000-8000-0000000000c1';
 const STORE_ID = '00000000-0000-4000-8000-0000000000d1';
 const CPF = '52998224725';
 const RETRY_INTERVAL_MS = 15 * 60 * 1000;
-const key = InvoiceKey.parse(buildKey());
 const message = (id = 'message-1') => ({ consumer: 'purchases.validation', messageId: id });
 
 async function setup(
@@ -36,6 +35,7 @@ async function setup(
     submittedAt?: Date;
   } = {},
 ) {
+  const key = InvoiceKey.parse(buildKey());
   const purchases = new InMemoryPurchaseRepository();
   const stores = new InMemoryStoreRepository();
   const customers = new InMemoryCustomerDirectory();

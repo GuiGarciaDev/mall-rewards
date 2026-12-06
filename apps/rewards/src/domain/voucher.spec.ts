@@ -17,29 +17,36 @@ const at = (offsetMs: number) => new Date(NOW.getTime() + offsetMs);
 const CUSTOMER = '00000000-0000-4000-8000-0000000000c1';
 const ADMIN = '00000000-0000-4000-8000-0000000000a1';
 
-const redemption = Redemption.request({
-  id: 'redemption-1',
-  customerId: CUSTOMER,
-  reward: Reward.create({
-    id: 'reward-1',
-    title: 'Parking',
-    description: '',
-    details: { type: 'PARKING', hours: 3 },
-    pointsCost: 200,
-    stock: 1,
-    displayFrom: at(-1),
-    displayUntil: null,
-    fundedBy: 'MALL',
-    createdBy: ADMIN,
+function aRedemption(): Redemption {
+  return Redemption.request({
+    id: 'redemption-1',
+    customerId: CUSTOMER,
+    reward: Reward.create({
+      id: 'reward-1',
+      title: 'Parking',
+      description: '',
+      details: { type: 'PARKING', hours: 3 },
+      pointsCost: 200,
+      stock: 1,
+      displayFrom: at(-1),
+      displayUntil: null,
+      fundedBy: 'MALL',
+      createdBy: ADMIN,
+      now: NOW,
+    }),
+    idempotencyKey: 'key',
     now: NOW,
-  }),
-  idempotencyKey: 'key',
-  now: NOW,
-  timeoutMs: 60_000,
-});
+    timeoutMs: 60_000,
+  });
+}
 
 function issued(): Voucher {
-  return Voucher.issue({ id: 'voucher-1', code: 'ABCDEFGHJKMN', redemption, now: NOW });
+  return Voucher.issue({
+    id: 'voucher-1',
+    code: 'ABCDEFGHJKMN',
+    redemption: aRedemption(),
+    now: NOW,
+  });
 }
 
 describe('Voucher', () => {
@@ -50,7 +57,7 @@ describe('Voucher', () => {
       code: 'ABCDEFGHJKMN',
       redemptionId: 'redemption-1',
       customerId: CUSTOMER,
-      reward: redemption.reward,
+      reward: aRedemption().reward,
       issuedAt: NOW,
       expiresAt: at(30 * DAY),
       usedAt: null,

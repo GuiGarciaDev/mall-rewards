@@ -7,25 +7,27 @@ const at = (offsetMs: number) => new Date(NOW.getTime() + offsetMs);
 const CUSTOMER = '00000000-0000-4000-8000-0000000000c1';
 const KEY = '00000000-0000-4000-8000-00000000000e';
 
-const reward = Reward.create({
-  id: 'reward-1',
-  title: 'Cinema for two',
-  description: '',
-  details: { type: 'CINEMA', tickets: 2 },
-  pointsCost: 800,
-  stock: 5,
-  displayFrom: at(-1),
-  displayUntil: null,
-  fundedBy: 'MALL',
-  createdBy: 'admin',
-  now: NOW,
-});
+function aReward(): Reward {
+  return Reward.create({
+    id: 'reward-1',
+    title: 'Cinema for two',
+    description: '',
+    details: { type: 'CINEMA', tickets: 2 },
+    pointsCost: 800,
+    stock: 5,
+    displayFrom: at(-1),
+    displayUntil: null,
+    fundedBy: 'MALL',
+    createdBy: 'admin',
+    now: NOW,
+  });
+}
 
 function pending(): Redemption {
   return Redemption.request({
     id: 'redemption-1',
     customerId: CUSTOMER,
-    reward,
+    reward: aReward(),
     idempotencyKey: KEY,
     now: NOW,
     timeoutMs: DEFAULT_DEBIT_TIMEOUT_MS,
