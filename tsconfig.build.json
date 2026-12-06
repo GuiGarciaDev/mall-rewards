@@ -1,0 +1,44 @@
+{
+  "files": [],
+  "references": [
+    {
+      "path": "libs/kernel/tsconfig.build.json"
+    },
+    {
+      "path": "libs/testing/tsconfig.build.json"
+    },
+    {
+      "path": "libs/config/tsconfig.build.json"
+    },
+    {
+      "path": "libs/logger/tsconfig.build.json"
+    },
+    {
+      "path": "libs/http/tsconfig.build.json"
+    },
+    {
+      "path": "libs/auth/tsconfig.build.json"
+    },
+    {
+      "path": "libs/contracts/tsconfig.build.json"
+    },
+    {
+      "path": "libs/messaging/tsconfig.build.json"
+    },
+    {
+      "path": "apps/identity/tsconfig.build.json"
+    },
+    {
+      "path": "apps/gateway/tsconfig.build.json"
+    },
+    {
+      "path": "apps/purchases/tsconfig.build.json"
+    },
+    {
+      "path": "apps/fake-sefaz/tsconfig.build.json"
+    },
+    {
+      "path": "apps/wallet/tsconfig.build.json"
+    }
+  ]
+}

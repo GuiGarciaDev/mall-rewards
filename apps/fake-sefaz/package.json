@@ -1,0 +1,23 @@
+{
+  "name": "@mall/fake-sefaz",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Stand-in for the SEFAZ NFC-e lookup, with seeded scenarios and forced failures",
+  "main": "dist/main.js",
+  "scripts": {
+    "build": "tsc -b tsconfig.build.json",
+    "start": "node dist/main.js"
+  },
+  "dependencies": {
+    "@mall/config": "^0.0.0",
+    "@mall/kernel": "^0.0.0",
+    "@mall/logger": "^0.0.0",
+    "express": "^5.3.0",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@mall/testing": "^0.0.0",
+    "fast-check": "^4.11.0",
+    "supertest": "^7.3.2"
+  }
+}

@@ -1,0 +1,14 @@
+**/node_modules
+**/dist
+**/coverage
+**/*.tsbuildinfo
+**/infra/prisma/generated
+reports
+.stryker-tmp
+.git
+.github
+.husky
+.env
+.env.*
+keys
+docs

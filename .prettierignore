@@ -1,0 +1,8 @@
+node_modules
+dist
+coverage
+reports
+.stryker-tmp
+package-lock.json
+**/__fixtures__
+**/infra/prisma/generated

@@ -1,0 +1,110 @@
+{
+  "name": "mall-rewards",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Loyalty and cashback platform for shopping malls built with NestJS microservices",
+  "license": "MIT",
+  "engines": {
+    "node": ">=26",
+    "npm": ">=11"
+  },
+  "workspaces": [
+    "apps/*",
+    "libs/*"
+  ],
+  "scripts": {
+    "prepare": "husky && npm run prisma:generate",
+    "setup": "tsx scripts/setup.ts",
+    "infra:up": "docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d --wait postgres mongo redis-identity redis-gateway redis-wallet rabbitmq fake-sefaz",
+    "infra:down": "docker compose down",
+    "prisma:generate": "prisma generate --config apps/identity/prisma.config.ts && prisma generate --config apps/purchases/prisma.config.ts && prisma generate --config apps/wallet/prisma.config.ts",
+    "identity:migrate": "node --env-file-if-exists=.env node_modules/prisma/build/index.js migrate deploy --config apps/identity/prisma.config.ts",
+    "identity:seed": "tsx --env-file-if-exists=.env apps/identity/src/seed.ts",
+    "identity:rotate-key": "tsx scripts/rotate-identity-key.ts",
+    "identity:revoke-all-sessions": "tsx --env-file-if-exists=.env apps/identity/src/revoke-all-sessions.ts",
+    "identity:start": "node --env-file-if-exists=.env apps/identity/dist/main.js",
+    "gateway:start": "node --env-file-if-exists=.env apps/gateway/dist/main.js",
+    "purchases:migrate": "node --env-file-if-exists=.env node_modules/prisma/build/index.js migrate deploy --config apps/purchases/prisma.config.ts",
+    "purchases:seed": "tsx --env-file-if-exists=.env apps/purchases/src/seed.ts",
+    "purchases:start": "node --env-file-if-exists=.env apps/purchases/dist/main.js",
+    "wallet:migrate": "node --env-file-if-exists=.env node_modules/prisma/build/index.js migrate deploy --config apps/wallet/prisma.config.ts",
+    "wallet:start": "node --env-file-if-exists=.env apps/wallet/dist/main.js",
+    "fake-sefaz:start": "node --env-file-if-exists=.env apps/fake-sefaz/dist/main.js",
+    "generate:invoice-key": "tsx apps/fake-sefaz/src/generate-invoice-key.ts",
+    "build": "tsc -b tsconfig.build.json",
+    "clean": "tsc -b tsconfig.build.json --clean",
+    "lint": "eslint .",
+    "lint:fix": "eslint . --fix",
+    "format": "prettier . --write",
+    "format:check": "prettier . --check",
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "npm run test:unit && npm run test:int",
+    "test:unit": "node --experimental-vm-modules --disable-warning=ExperimentalWarning node_modules/jest/bin/jest.js --config jest.unit.config.js",
+    "test:int": "node --experimental-vm-modules --disable-warning=ExperimentalWarning node_modules/jest/bin/jest.js --config jest.int.config.js",
+    "test:e2e": "node --experimental-vm-modules --disable-warning=ExperimentalWarning node_modules/jest/bin/jest.js --config jest.e2e.config.js",
+    "test:mutation": "stryker run --ignoreStatic",
+    "test:mutation:full": "stryker run",
+    "req:check": "tsx scripts/requirements/check.ts"
+  },
+  "devDependencies": {
+    "@commitlint/cli": "^21.3.0",
+    "@commitlint/config-conventional": "^21.3.0",
+    "@eslint/js": "^10.0.1",
+    "@mall/testing": "^0.0.0",
+    "@nestjs/testing": "^11.2.12",
+    "@stryker-mutator/core": "^10.1.1",
+    "@stryker-mutator/jest-runner": "^10.1.1",
+    "@stryker-mutator/typescript-checker": "^10.1.1",
+    "@swc/core": "^1.16.22",
+    "@swc/jest": "^0.2.39",
+    "@testcontainers/postgresql": "^12.2.2",
+    "@types/amqplib": "^0.10.8",
+    "@types/express": "^5.0.6",
+    "@types/jest": "^30.0.0",
+    "@types/node": "^26.6.11",
+    "@types/pg": "^8.23.1",
+    "@types/supertest": "^7.2.1",
+    "amqplib": "^2.4.3",
+    "eslint": "^10.16.0",
+    "eslint-config-prettier": "^10.1.9",
+    "eslint-plugin-import-x": "^4.18.1",
+    "eslint-plugin-jest": "^29.17.2",
+    "fast-check": "^4.11.0",
+    "globals": "^17.15.0",
+    "husky": "^9.1.7",
+    "ioredis": "^6.1.0",
+    "jest": "^30.5.2",
+    "lint-staged": "^17.6.3",
+    "mongodb": "^7.9.1",
+    "pg": "^8.23.1",
+    "prettier": "^3.10.1",
+    "supertest": "^7.3.2",
+    "tsx": "^4.23.15",
+    "typescript": "^6.0.3",
+    "typescript-eslint": "^8.74.0",
+    "yaml": "^2.9.1"
+  },
+  "allowScripts": {
+    "@swc/core@1.16.22": true,
+    "esbuild@0.28.2": true,
+    "@parcel/watcher": false,
+    "cpu-features": false,
+    "ssh2": false,
+    "protobufjs": false,
+    "prisma@7.10.1": true,
+    "@prisma/engines@7.10.1": true,
+    "@scarf/scarf": false
+  },
+  "lint-staged": {
+    "*.{ts,js,mjs,cjs}": [
+      "eslint --fix",
+      "prettier --write"
+    ],
+    "*.{json,md,yml,yaml}": "prettier --write"
+  },
+  "overrides": {
+    "@prisma/config": {
+      "effect": "3.22.5"
+    }
+  }
+}

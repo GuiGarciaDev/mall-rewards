@@ -1,0 +1,374 @@
+name: mall-rewards
+
+services:
+  postgres:
+    image: postgres:18-alpine
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: postgres
+      IDENTITY_DB_PASSWORD: ${IDENTITY_DB_PASSWORD}
+      PURCHASES_DB_PASSWORD: ${PURCHASES_DB_PASSWORD}
+      WALLET_DB_PASSWORD: ${WALLET_DB_PASSWORD}
+    volumes:
+      - postgres-data:/var/lib/postgresql
+      - ./infra/postgres/init-databases.sh:/docker-entrypoint-initdb.d/10-init-databases.sh:ro
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U "$$POSTGRES_USER" -d postgres']
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    networks:
+      - backend
+
+  mongo:
+    image: mongo:8
+    command: ['--replSet', 'rs0', '--bind_ip_all']
+    volumes:
+      - mongo-data:/data/db
+    healthcheck:
+      test:
+        - CMD
+        - mongosh
+        - --quiet
+        - --eval
+        - "try { rs.status() } catch (error) { rs.initiate({ _id: 'rs0', members: [{ _id: 0, host: 'mongo:27017' }] }) }; quit(db.hello().isWritablePrimary ? 0 : 1)"
+      interval: 5s
+      timeout: 10s
+      retries: 20
+      start_period: 10s
+    networks:
+      - backend
+
+  # One Redis per service, so pressure on one never costs the other its data (NFR-G31).
+  redis-identity:
+    image: redis:8-alpine
+    # Refresh token families: rejecting a write is recoverable, silently dropping a session is not.
+    command:
+      - redis-server
+      - --requirepass
+      - ${IDENTITY_REDIS_PASSWORD}
+      - --maxmemory
+      - 256mb
+      - --maxmemory-policy
+      - noeviction
+    volumes:
+      - redis-identity-data:/data
+    healthcheck:
+      test: ['CMD-SHELL', 'REDISCLI_AUTH="$$REDIS_PASSWORD" redis-cli ping | grep -q PONG']
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    environment:
+      REDIS_PASSWORD: ${IDENTITY_REDIS_PASSWORD}
+    networks:
+      - backend
+
+  redis-gateway:
+    image: redis:8-alpine
+    # Rate limit counters: bounded, never persisted, and under pressure the ones closest to
+    # expiring go first.
+    command:
+      - redis-server
+      - --requirepass
+      - ${GATEWAY_REDIS_PASSWORD}
+      - --maxmemory
+      - 64mb
+      - --maxmemory-policy
+      - volatile-ttl
+      - --save
+      - ''
+      - --appendonly
+      - 'no'
+    healthcheck:
+      test: ['CMD-SHELL', 'REDISCLI_AUTH="$$REDIS_PASSWORD" redis-cli ping | grep -q PONG']
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    environment:
+      REDIS_PASSWORD: ${GATEWAY_REDIS_PASSWORD}
+    networks:
+      - backend
+
+  redis-wallet:
+    image: redis:8-alpine
+    # Balance cache (ADR 0018): a lost key costs one database read, so it is bounded, never
+    # persisted, and evicts the least recently used balance.
+    command:
+      - redis-server
+      - --requirepass
+      - ${WALLET_REDIS_PASSWORD}
+      - --maxmemory
+      - 64mb
+      - --maxmemory-policy
+      - allkeys-lru
+      - --save
+      - ''
+      - --appendonly
+      - 'no'
+    healthcheck:
+      test: ['CMD-SHELL', 'REDISCLI_AUTH="$$REDIS_PASSWORD" redis-cli ping | grep -q PONG']
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    environment:
+      REDIS_PASSWORD: ${WALLET_REDIS_PASSWORD}
+    networks:
+      - backend
+
+  rabbitmq:
+    image: rabbitmq:4-management-alpine
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD}
+    volumes:
+      - rabbitmq-data:/var/lib/rabbitmq
+    healthcheck:
+      test: ['CMD', 'rabbitmq-diagnostics', '-q', 'check_port_connectivity']
+      interval: 10s
+      timeout: 10s
+      retries: 20
+      start_period: 20s
+    networks:
+      - backend
+
+  # One-off jobs, as a deployment runs them: each service starts only after its jobs exit 0.
+  identity-migrate:
+    build:
+      context: .
+      dockerfile: apps/identity/Dockerfile
+      target: migrate
+    image: mall-rewards/identity-migrate:local
+    environment:
+      IDENTITY_DATABASE_URL: postgresql://identity:${IDENTITY_DB_PASSWORD}@postgres:5432/identity
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - backend
+
+  identity-seed:
+    build:
+      context: .
+      dockerfile: apps/identity/Dockerfile
+    image: mall-rewards/identity:local
+    command: ['node', 'apps/identity/dist/seed.js']
+    environment:
+      IDENTITY_DATABASE_URL: postgresql://identity:${IDENTITY_DB_PASSWORD}@postgres:5432/identity
+      IDENTITY_ADMIN_NAME: ${IDENTITY_ADMIN_NAME}
+      IDENTITY_ADMIN_EMAIL: ${IDENTITY_ADMIN_EMAIL}
+      IDENTITY_ADMIN_PASSWORD: ${IDENTITY_ADMIN_PASSWORD}
+    depends_on:
+      identity-migrate:
+        condition: service_completed_successfully
+    networks:
+      - backend
+
+  # Application services: no published ports, reachable only through the gateway.
+  identity:
+    build:
+      context: .
+      dockerfile: apps/identity/Dockerfile
+    image: mall-rewards/identity:local
+    environment:
+      IDENTITY_DATABASE_URL: postgresql://identity:${IDENTITY_DB_PASSWORD}@postgres:5432/identity
+      IDENTITY_REDIS_URL: redis://:${IDENTITY_REDIS_PASSWORD}@redis-identity:6379
+      IDENTITY_RABBITMQ_URL: amqp://${RABBITMQ_USER}:${RABBITMQ_PASSWORD}@rabbitmq:5672
+      IDENTITY_JWT_PRIVATE_KEY: ${IDENTITY_JWT_PRIVATE_KEY:?run npm run setup to generate the signing key}
+      IDENTITY_JWT_NEXT_PRIVATE_KEY: ${IDENTITY_JWT_NEXT_PRIVATE_KEY:-}
+      IDENTITY_JWT_RETIRED_PUBLIC_KEYS: ${IDENTITY_JWT_RETIRED_PUBLIC_KEYS:-}
+      JWT_ISSUER: ${JWT_ISSUER}
+      JWT_AUDIENCE: ${JWT_AUDIENCE}
+      LOG_LEVEL: ${LOG_LEVEL}
+    depends_on:
+      identity-seed:
+        condition: service_completed_successfully
+      redis-identity:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    networks:
+      - backend
+
+  purchases-migrate:
+    build:
+      context: .
+      dockerfile: apps/purchases/Dockerfile
+      target: migrate
+    image: mall-rewards/purchases-migrate:local
+    environment:
+      PURCHASES_DATABASE_URL: postgresql://purchases:${PURCHASES_DB_PASSWORD}@postgres:5432/purchases
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - backend
+
+  # Registers the store of the fake-sefaz seed, so its invoices can be approved out of the box.
+  purchases-seed:
+    build:
+      context: .
+      dockerfile: apps/purchases/Dockerfile
+    image: mall-rewards/purchases:local
+    command: ['node', 'apps/purchases/dist/seed.js']
+    environment:
+      PURCHASES_DATABASE_URL: postgresql://purchases:${PURCHASES_DB_PASSWORD}@postgres:5432/purchases
+    depends_on:
+      purchases-migrate:
+        condition: service_completed_successfully
+    networks:
+      - backend
+
+  # The HTTP API, the validation worker and the outbox relay.
+  purchases:
+    build:
+      context: .
+      dockerfile: apps/purchases/Dockerfile
+    image: mall-rewards/purchases:local
+    environment:
+      PURCHASES_DATABASE_URL: postgresql://purchases:${PURCHASES_DB_PASSWORD}@postgres:5432/purchases
+      PURCHASES_RABBITMQ_URL: amqp://${RABBITMQ_USER}:${RABBITMQ_PASSWORD}@rabbitmq:5672
+      PURCHASES_JWKS_URL: http://identity:3001/.well-known/jwks.json
+      SEFAZ_URL: http://fake-sefaz:3100
+      VALIDATION_RETRY_INTERVAL_MS: ${VALIDATION_RETRY_INTERVAL_MS}
+      VALIDATION_RETRY_WINDOW_MS: ${VALIDATION_RETRY_WINDOW_MS}
+      JWT_ISSUER: ${JWT_ISSUER}
+      JWT_AUDIENCE: ${JWT_AUDIENCE}
+      LOG_LEVEL: ${LOG_LEVEL}
+    depends_on:
+      purchases-seed:
+        condition: service_completed_successfully
+      identity:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+      fake-sefaz:
+        condition: service_healthy
+    networks:
+      - backend
+
+  wallet-migrate:
+    build:
+      context: .
+      dockerfile: apps/wallet/Dockerfile
+      target: migrate
+    image: mall-rewards/wallet-migrate:local
+    environment:
+      WALLET_DATABASE_URL: postgresql://wallet:${WALLET_DB_PASSWORD}@postgres:5432/wallet
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - backend
+
+  # The HTTP API, the consumers of purchases and redemptions, and the outbox relay.
+  wallet:
+    build:
+      context: .
+      dockerfile: apps/wallet/Dockerfile
+    image: mall-rewards/wallet:local
+    environment:
+      WALLET_DATABASE_URL: postgresql://wallet:${WALLET_DB_PASSWORD}@postgres:5432/wallet
+      WALLET_REDIS_URL: redis://:${WALLET_REDIS_PASSWORD}@redis-wallet:6379
+      WALLET_RABBITMQ_URL: amqp://${RABBITMQ_USER}:${RABBITMQ_PASSWORD}@rabbitmq:5672
+      WALLET_JWKS_URL: http://identity:3001/.well-known/jwks.json
+      JWT_ISSUER: ${JWT_ISSUER}
+      JWT_AUDIENCE: ${JWT_AUDIENCE}
+      LOG_LEVEL: ${LOG_LEVEL}
+    depends_on:
+      wallet-migrate:
+        condition: service_completed_successfully
+      identity:
+        condition: service_healthy
+      redis-wallet:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    networks:
+      - backend
+
+  gateway:
+    build:
+      context: .
+      dockerfile: apps/gateway/Dockerfile
+    image: mall-rewards/gateway:local
+    environment:
+      GATEWAY_REDIS_URL: redis://:${GATEWAY_REDIS_PASSWORD}@redis-gateway:6379
+      GATEWAY_RABBITMQ_URL: amqp://${RABBITMQ_USER}:${RABBITMQ_PASSWORD}@rabbitmq:5672
+      IDENTITY_URL: http://identity:3001
+      PURCHASES_URL: http://purchases:3002
+      WALLET_URL: http://wallet:3003
+      JWT_ISSUER: ${JWT_ISSUER}
+      JWT_AUDIENCE: ${JWT_AUDIENCE}
+      GATEWAY_CORS_ORIGINS: ${GATEWAY_CORS_ORIGINS}
+      # Only the edge proxy's own address: anything else on the edge network, including the
+      # address published ports arrive from, cannot set the client address.
+      GATEWAY_TRUSTED_PROXIES: 10.250.0.10
+      LOG_LEVEL: ${LOG_LEVEL}
+    depends_on:
+      identity:
+        condition: service_healthy
+      purchases:
+        condition: service_healthy
+      wallet:
+        condition: service_healthy
+      redis-gateway:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    networks:
+      - edge
+      - backend
+
+  # Stand-in for SEFAZ, reachable only from the backend network (NFR-FS04).
+  fake-sefaz:
+    build:
+      context: .
+      dockerfile: apps/fake-sefaz/Dockerfile
+    image: mall-rewards/fake-sefaz:local
+    environment:
+      FAKE_SEFAZ_LATENCY_MS: ${FAKE_SEFAZ_LATENCY_MS:-0}
+      FAKE_SEFAZ_FAILURE_RATE: ${FAKE_SEFAZ_FAILURE_RATE:-0}
+      LOG_LEVEL: ${LOG_LEVEL}
+    networks:
+      - backend
+
+  # The only container with published ports (NFR-GW03).
+  edge:
+    image: nginxinc/nginx-unprivileged:1.29-alpine
+    environment:
+      EDGE_HTTPS_PUBLISHED_PORT: ${EDGE_HTTPS_PUBLISHED_PORT}
+    ports:
+      - '127.0.0.1:${EDGE_HTTPS_PUBLISHED_PORT}:8443'
+      - '127.0.0.1:${EDGE_HTTP_PUBLISHED_PORT}:8080'
+    volumes:
+      - ./infra/edge/templates:/etc/nginx/templates:ro
+      - ./keys/edge/server.crt:/etc/nginx/certs/server.crt:ro
+      - ./keys/edge/server.key:/etc/nginx/certs/server.key:ro
+    healthcheck:
+      test: ['CMD', 'wget', '-q', '-O', '/dev/null', 'http://127.0.0.1:8080/healthz']
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    depends_on:
+      gateway:
+        condition: service_healthy
+    networks:
+      edge:
+        ipv4_address: 10.250.0.10
+
+volumes:
+  postgres-data:
+  mongo-data:
+  redis-identity-data:
+  rabbitmq-data:
+
+networks:
+  # Edge proxy and gateway. A fixed subnet, so the gateway can trust the proxy's address.
+  edge:
+    ipam:
+      config:
+        - subnet: 10.250.0.0/24
+  # Gateway, services, jobs, databases and broker. Not internal: the development override
+  # publishes infrastructure ports, which an internal network cannot.
+  backend:

@@ -1,0 +1,32 @@
+# Development override: publishes the infrastructure on 127.0.0.1 to run services on the host,
+# debug the databases and fake-sefaz, and run the identity migrations and seed from the host.
+# npm run infra:up uses it; npm run setup does not, as a deployment would not (NFR-G30).
+services:
+  postgres:
+    ports:
+      - '127.0.0.1:5432:5432'
+
+  mongo:
+    ports:
+      - '127.0.0.1:27017:27017'
+
+  redis-identity:
+    ports:
+      - '127.0.0.1:6379:6379'
+
+  redis-gateway:
+    ports:
+      - '127.0.0.1:6380:6379'
+
+  redis-wallet:
+    ports:
+      - '127.0.0.1:6381:6379'
+
+  rabbitmq:
+    ports:
+      - '127.0.0.1:5672:5672'
+      - '127.0.0.1:15672:15672'
+
+  fake-sefaz:
+    ports:
+      - '127.0.0.1:3100:3100'

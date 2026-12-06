@@ -1,0 +1,46 @@
+generator client {
+  provider     = "prisma-client"
+  output       = "../src/infra/prisma/generated"
+  moduleFormat = "cjs"
+  // Inferred from the tsconfig.json found at generation time otherwise, which the image build lacks.
+  importFileExtension = "js"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum Role {
+  CUSTOMER
+  MERCHANT
+  ADMIN
+}
+
+model User {
+  id                  String    @id @db.Uuid
+  name                String    @db.VarChar(120)
+  email               String    @unique @db.VarChar(254)
+  cpf                 String?   @unique @db.Char(11)
+  passwordHash        String    @map("password_hash")
+  role                Role
+  createdAt           DateTime  @map("created_at") @db.Timestamptz(3)
+
+  @@map("users")
+}
+
+// Transactional outbox (NFR-G09): written in the transaction of the change, published by the relay.
+model OutboxMessage {
+  id           String    @id @db.Uuid
+  sequence     BigInt    @default(autoincrement())
+  exchange     String    @db.VarChar(255)
+  routingKey   String    @map("routing_key") @db.VarChar(255)
+  messageType  String    @map("message_type") @db.VarChar(100)
+  body         Json
+  headers      Json      @default("{}")
+  expirationMs Int?      @map("expiration_ms")
+  createdAt    DateTime  @map("created_at") @db.Timestamptz(3)
+  publishedAt  DateTime? @map("published_at") @db.Timestamptz(3)
+
+  @@index([publishedAt, sequence])
+  @@map("outbox_messages")
+}
