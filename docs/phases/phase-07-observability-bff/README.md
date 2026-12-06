@@ -93,7 +93,7 @@ Grafana is at `https://127.0.0.1:3443` once `setup` has run. Jaeger and Promethe
   - Login is fast because argon2id runs at the OWASP minimum (19 MiB, 2 iterations) in native code; every one of the 1 201 logins answered 200.
   - The first submission run had 701 refusals: 50 customers cannot submit 1 200 invoices under the 10 a day of FR-PU12. With 130 customers drawn at random, 113 still went past their 10. The script now gives the submissions to the customers in turn; all 1 200 were accepted.
 
-- **Tests:** 1417 unit, 378 integration and 85 E2E, all green.
+- **Tests:** 1601 unit, 378 integration and 85 E2E, all green.
   - Coverage of the unit run: 98.0% statements, 96.6% branches.
 - **Mutation score (Stryker):** 89.5% over everything mutated.
   - Gateway: `ComposeHome`, `UpstreamCalls`, `RequestGuard` and `ForwardRequest` 100%, `AggregateDocs` 97.5%, `api-docs.ts` 95.1%. The three survivors of the merge are equivalent: the method given to the route table, a security scheme every fixture shares, and a check on path members that are not objects.
@@ -120,5 +120,4 @@ Grafana is at `https://127.0.0.1:3443` once `setup` has run. Jaeger and Promethe
 - **Jaeger is pinned to 2.20** until Grafana's Jaeger data source reads the v3 query API.
 - **The load figures are from one machine** with every container on it; they show the targets are far away, not the capacity of a deployment.
 - **MongoDB still runs without authentication** (Phase 6); Rewards' database is isolated by the backend network only.
-- **The error specs of every service build their errors while the tests are collected,** so their message mutants survive; most of the survivors of the services' application layers are these.
 - **Next:** the `v1.0.0` release on `main`, then Phase 8 — the P2 features.
