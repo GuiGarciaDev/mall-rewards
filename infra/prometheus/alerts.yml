@@ -1,0 +1,49 @@
+# Evaluated by Prometheus and shown in Grafana; nothing routes them anywhere in a local stack.
+groups:
+  - name: mall-rewards
+    rules:
+      - alert: ServiceDown
+        expr: up{job="services"} == 0
+        for: 30s
+        labels: { severity: critical }
+        annotations:
+          summary: '{{ $labels.instance }} has not answered a scrape for 30 s'
+
+      - alert: CircuitOpen
+        expr: gateway_circuit_state{state="open"} == 1
+        for: 10s
+        labels: { severity: critical }
+        annotations:
+          summary: 'The gateway stopped calling {{ $labels.upstream }}: its circuit is open'
+
+      - alert: HighErrorRate
+        expr: >
+          sum by (service) (rate(http_server_request_duration_seconds_count{status_code=~"5.."}[1m]))
+          / sum by (service) (rate(http_server_request_duration_seconds_count[1m])) > 0.05
+        for: 1m
+        labels: { severity: warning }
+        annotations:
+          summary: 'More than 5% of the requests to {{ $labels.service }} fail'
+
+      - alert: GatewayOverheadAboveTarget
+        expr: >
+          histogram_quantile(0.95, sum by (le) (rate(gateway_proxy_overhead_seconds_bucket[5m])))
+          > 0.02
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: 'The gateway adds more than 20 ms at p95 (NFR-GW05)'
+
+      - alert: DeadLetters
+        expr: rabbitmq_detailed_queue_messages{queue=~".*[.]dlq"} > 0
+        for: 1m
+        labels: { severity: warning }
+        annotations:
+          summary: '{{ $labels.queue }} holds messages that need an operator'
+
+      - alert: QueueBacklog
+        expr: rabbitmq_detailed_queue_messages_ready{queue!~".*[.](dlq|delay|retry)"} > 100
+        for: 2m
+        labels: { severity: warning }
+        annotations:
+          summary: '{{ $labels.queue }} has more than 100 messages waiting'

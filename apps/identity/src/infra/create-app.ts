@@ -4,6 +4,7 @@ import { configureHttpApp, setupOpenApi } from '@mall/http';
 import { RandomIdGenerator, SystemClock } from '@mall/kernel';
 import { EVENTS_EXCHANGE } from '@mall/contracts';
 import { createLogger, type Logger, NestPinoLogger } from '@mall/logger';
+import { Metrics, useMetrics } from '@mall/observability';
 import {
   AmqpConnection,
   ConfirmPublisher,
@@ -27,7 +28,7 @@ import type { PrismaClient } from './prisma/generated/client';
 
 export type InfrastructureOverrides = Partial<
   Omit<IdentityInfrastructure, 'config' | 'messaging' | 'events'>
->;
+> & { metrics?: Metrics };
 
 export async function createIdentityApp(
   config: IdentityConfig,
@@ -53,6 +54,7 @@ export async function createIdentityApp(
   const app = await NestFactory.create(IdentityModule.register(infrastructure), {
     logger: new NestPinoLogger(logger),
   });
+  useMetrics(app, overrides.metrics ?? new Metrics('identity'));
   configureHttpApp(app, { logger, idGenerator: ids, errorMapper: mapIdentityError });
   setupOpenApi(app, {
     title: 'Mall Rewards — Identity',

@@ -116,6 +116,32 @@ services:
     networks:
       - backend
 
+  redis-rewards:
+    image: redis:8-alpine
+    # Redemption locks only (ADR 0019): short-lived, never persisted, and a full instance refuses
+    # a lock rather than evicting one held; the unique index still guards a refused lock.
+    command:
+      - redis-server
+      - --requirepass
+      - ${REWARDS_REDIS_PASSWORD}
+      - --maxmemory
+      - 32mb
+      - --maxmemory-policy
+      - noeviction
+      - --save
+      - ''
+      - --appendonly
+      - 'no'
+    healthcheck:
+      test: ['CMD-SHELL', 'REDISCLI_AUTH="$$REDIS_PASSWORD" redis-cli ping | grep -q PONG']
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    environment:
+      REDIS_PASSWORD: ${REWARDS_REDIS_PASSWORD}
+    networks:
+      - backend
+
   rabbitmq:
     image: rabbitmq:4-management-alpine
     environment:
@@ -180,6 +206,7 @@ services:
       JWT_ISSUER: ${JWT_ISSUER}
       JWT_AUDIENCE: ${JWT_AUDIENCE}
       LOG_LEVEL: ${LOG_LEVEL}
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://jaeger:4318
     depends_on:
       identity-seed:
         condition: service_completed_successfully
@@ -235,6 +262,7 @@ services:
       JWT_ISSUER: ${JWT_ISSUER}
       JWT_AUDIENCE: ${JWT_AUDIENCE}
       LOG_LEVEL: ${LOG_LEVEL}
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://jaeger:4318
     depends_on:
       purchases-seed:
         condition: service_completed_successfully
@@ -275,12 +303,56 @@ services:
       JWT_ISSUER: ${JWT_ISSUER}
       JWT_AUDIENCE: ${JWT_AUDIENCE}
       LOG_LEVEL: ${LOG_LEVEL}
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://jaeger:4318
     depends_on:
       wallet-migrate:
         condition: service_completed_successfully
       identity:
         condition: service_healthy
       redis-wallet:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    networks:
+      - backend
+
+  # Creates the collections with their validator and the indexes, then exits (NFR-G30).
+  rewards-migrate:
+    build:
+      context: .
+      dockerfile: apps/rewards/Dockerfile
+    image: mall-rewards/rewards:local
+    command: ['node', 'apps/rewards/dist/migrate.js']
+    environment:
+      REWARDS_MONGO_URL: mongodb://mongo:27017/rewards?replicaSet=rs0
+    depends_on:
+      mongo:
+        condition: service_healthy
+    networks:
+      - backend
+
+  # The HTTP API, the consumers of stores and debits, the outbox relay and the timeout job.
+  rewards:
+    build:
+      context: .
+      dockerfile: apps/rewards/Dockerfile
+    image: mall-rewards/rewards:local
+    environment:
+      REWARDS_MONGO_URL: mongodb://mongo:27017/rewards?replicaSet=rs0
+      REWARDS_REDIS_URL: redis://:${REWARDS_REDIS_PASSWORD}@redis-rewards:6379
+      REWARDS_RABBITMQ_URL: amqp://${RABBITMQ_USER}:${RABBITMQ_PASSWORD}@rabbitmq:5672
+      REWARDS_JWKS_URL: http://identity:3001/.well-known/jwks.json
+      REDEMPTION_TIMEOUT_MS: ${REDEMPTION_TIMEOUT_MS}
+      JWT_ISSUER: ${JWT_ISSUER}
+      JWT_AUDIENCE: ${JWT_AUDIENCE}
+      LOG_LEVEL: ${LOG_LEVEL}
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://jaeger:4318
+    depends_on:
+      rewards-migrate:
+        condition: service_completed_successfully
+      identity:
+        condition: service_healthy
+      redis-rewards:
         condition: service_healthy
       rabbitmq:
         condition: service_healthy
@@ -298,6 +370,7 @@ services:
       IDENTITY_URL: http://identity:3001
       PURCHASES_URL: http://purchases:3002
       WALLET_URL: http://wallet:3003
+      REWARDS_URL: http://rewards:3004
       JWT_ISSUER: ${JWT_ISSUER}
       JWT_AUDIENCE: ${JWT_AUDIENCE}
       GATEWAY_CORS_ORIGINS: ${GATEWAY_CORS_ORIGINS}
@@ -305,12 +378,15 @@ services:
       # address published ports arrive from, cannot set the client address.
       GATEWAY_TRUSTED_PROXIES: 10.250.0.10
       LOG_LEVEL: ${LOG_LEVEL}
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://jaeger:4318
     depends_on:
       identity:
         condition: service_healthy
       purchases:
         condition: service_healthy
       wallet:
+        condition: service_healthy
+      rewards:
         condition: service_healthy
       redis-gateway:
         condition: service_healthy
@@ -333,6 +409,61 @@ services:
     networks:
       - backend
 
+  # Observability (NFR-G16, NFR-G17). The services send traces to Jaeger and Prometheus scrapes
+  # them, both on the backend network; Grafana, reached through the edge proxy, only sees those two.
+  jaeger:
+    # 2.21 dropped the query API Grafana's Jaeger data source reads.
+    image: jaegertracing/jaeger:2.20.0
+    networks:
+      - backend
+      - telemetry
+
+  prometheus:
+    image: prom/prometheus:v3
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.retention.time=2d
+    volumes:
+      - ./infra/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./infra/prometheus/alerts.yml:/etc/prometheus/alerts.yml:ro
+    healthcheck:
+      test: ['CMD', 'wget', '-q', '-O', '/dev/null', 'http://127.0.0.1:9090/-/ready']
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    networks:
+      - backend
+      - telemetry
+
+  grafana:
+    image: grafana/grafana:13.2
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD}
+      GF_SERVER_ROOT_URL: https://127.0.0.1:${EDGE_GRAFANA_PUBLISHED_PORT}/
+      GF_AUTH_ANONYMOUS_ENABLED: 'false'
+      GF_USERS_ALLOW_SIGN_UP: 'false'
+      # No calls out of the stack: no usage reports, update checks, news or plugin downloads.
+      GF_ANALYTICS_REPORTING_ENABLED: 'false'
+      GF_ANALYTICS_CHECK_FOR_UPDATES: 'false'
+      GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES: 'false'
+      GF_NEWS_NEWS_FEED_ENABLED: 'false'
+      GF_PLUGINS_PREINSTALL_DISABLED: 'true'
+    volumes:
+      - ./infra/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./infra/grafana/dashboards:/var/lib/grafana/dashboards:ro
+    healthcheck:
+      test: ['CMD', 'wget', '-q', '-O', '/dev/null', 'http://127.0.0.1:3000/api/health']
+      interval: 5s
+      timeout: 3s
+      retries: 30
+    depends_on:
+      prometheus:
+        condition: service_healthy
+    networks:
+      - edge
+      - telemetry
+
   # The only container with published ports (NFR-GW03).
   edge:
     image: nginxinc/nginx-unprivileged:1.29-alpine
@@ -341,6 +472,7 @@ services:
     ports:
       - '127.0.0.1:${EDGE_HTTPS_PUBLISHED_PORT}:8443'
       - '127.0.0.1:${EDGE_HTTP_PUBLISHED_PORT}:8080'
+      - '127.0.0.1:${EDGE_GRAFANA_PUBLISHED_PORT}:8444'
     volumes:
       - ./infra/edge/templates:/etc/nginx/templates:ro
       - ./keys/edge/server.crt:/etc/nginx/certs/server.crt:ro
@@ -352,6 +484,8 @@ services:
       retries: 20
     depends_on:
       gateway:
+        condition: service_healthy
+      grafana:
         condition: service_healthy
     networks:
       edge:
@@ -372,3 +506,6 @@ networks:
   # Gateway, services, jobs, databases and broker. Not internal: the development override
   # publishes infrastructure ports, which an internal network cannot.
   backend:
+  # Jaeger, Prometheus and Grafana: Grafana reads the other two and nothing else.
+  telemetry:
+    internal: true

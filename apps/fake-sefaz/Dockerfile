@@ -8,6 +8,7 @@ COPY apps/gateway/package.json apps/gateway/
 COPY apps/purchases/package.json apps/purchases/
 COPY apps/fake-sefaz/package.json apps/fake-sefaz/
 COPY apps/wallet/package.json apps/wallet/
+COPY apps/rewards/package.json apps/rewards/
 COPY libs/auth/package.json libs/auth/
 COPY libs/config/package.json libs/config/
 COPY libs/contracts/package.json libs/contracts/
@@ -15,6 +16,7 @@ COPY libs/http/package.json libs/http/
 COPY libs/kernel/package.json libs/kernel/
 COPY libs/logger/package.json libs/logger/
 COPY libs/messaging/package.json libs/messaging/
+COPY libs/observability/package.json libs/observability/
 COPY libs/testing/package.json libs/testing/
 
 FROM manifests AS build
@@ -27,7 +29,7 @@ RUN npx tsc -b apps/fake-sefaz/tsconfig.build.json
 # See apps/identity/Dockerfile: only this service's workspaces, production dependencies, no peers.
 FROM manifests AS production-dependencies
 RUN rm libs/testing/package.json apps/identity/package.json apps/gateway/package.json \
-  apps/purchases/package.json apps/wallet/package.json \
+  apps/purchases/package.json apps/wallet/package.json apps/rewards/package.json \
   && npm pkg delete devDependencies \
   && npm install --omit=dev --legacy-peer-deps --ignore-scripts --no-audit --no-fund
 

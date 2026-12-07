@@ -1,7 +1,8 @@
 import { spawnSync } from 'node:child_process';
-import { createEnvelope, type Envelope, ValidatePurchase } from '@mall/contracts';
+import { createEnvelope, type Envelope, outgoing, ValidatePurchase } from '@mall/contracts';
 import { SystemClock } from '@mall/kernel';
-import { eventually, startPostgres, startRabbitMq } from '@mall/testing';
+import { eventually, SpanRecorder, startPostgres, startRabbitMq } from '@mall/testing';
+import { SpanKind, trace } from '@opentelemetry/api';
 import type { StartedPostgreSqlContainer } from '@testcontainers/postgresql';
 import type { StartedRabbitMQContainer } from '@testcontainers/rabbitmq';
 import amqp, { type ChannelModel, type GetMessage } from 'amqplib';
@@ -10,7 +11,7 @@ import { Pool } from 'pg';
 import { AmqpConnection } from './connection';
 import { AmqpConsumer } from './amqp-consumer';
 import { DEAD_LETTER_REASON_HEADER, MessageProcessor } from './consumer';
-import { type SqlClient, type TransactionRunner } from './outbox';
+import { EventOutboxWriter, type SqlClient, type TransactionRunner } from './outbox';
 import {
   MESSAGING_TABLES_SQL,
   OutboxRelay,
@@ -551,6 +552,61 @@ describe('messaging against RabbitMQ and PostgreSQL', () => {
           [before, after].map((envelope) => purchaseIdOf(envelope)).sort(),
         );
       });
+    });
+
+    it('NFR-G16: one trace runs from the span that wrote the outbox row to the consumer handling it', async () => {
+      const spans = new SpanRecorder();
+      try {
+        const queue = `traced-${randomUUID()}`;
+        connect(queue);
+        const seenByHandler: string[] = [];
+        consumerOn(queue, async (envelope) => {
+          seenByHandler.push(String(trace.getActiveSpan()?.spanContext().traceId));
+          await record(purchaseIdOf(envelope));
+        });
+        await opened().start();
+        const writer = new EventOutboxWriter(outbox, { generate: randomUUID }, clock);
+        const purchaseId = randomUUID();
+
+        const origin = await trace.getTracer('test').startActiveSpan('request', async (span) => {
+          await transaction((client) =>
+            outbox.add(
+              client,
+              writer
+                .entriesFor([outgoing(ValidatePurchase, { purchaseId })])
+                .map((entry) => ({ ...entry, exchange: 'test.events' })),
+            ),
+          );
+          span.end();
+          return span.spanContext();
+        });
+        await new OutboxRelay(transaction, publisher, clock, logger, {
+          intervalMs: 100,
+          batchSize: 10,
+        }).relayOnce();
+
+        const [published, processed] = await eventually(() => {
+          expect(spans.named('test.events publish')).toHaveLength(1);
+          expect(spans.named(`${queue} process`)).toHaveLength(1);
+          return [spans.named('test.events publish')[0], spans.named(`${queue} process`)[0]];
+        });
+        expect(await effects()).toEqual([purchaseId]);
+        expect(published?.spanContext().traceId).toBe(origin.traceId);
+        expect(published?.parentSpanContext?.spanId).toBe(origin.spanId);
+        expect(published?.kind).toBe(SpanKind.PRODUCER);
+        expect(processed?.spanContext().traceId).toBe(origin.traceId);
+        expect(processed?.parentSpanContext?.spanId).toBe(published?.spanContext().spanId);
+        expect(processed?.kind).toBe(SpanKind.CONSUMER);
+        expect(processed?.attributes).toMatchObject({
+          'messaging.system': 'rabbitmq',
+          'messaging.destination.name': queue,
+          'mall.message_type': 'ValidatePurchase',
+          'mall.disposition': 'ack',
+        });
+        expect(seenByHandler).toEqual([origin.traceId]);
+      } finally {
+        await spans.stop();
+      }
     });
   });
 });

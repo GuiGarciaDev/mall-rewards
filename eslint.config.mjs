@@ -17,6 +17,8 @@ const frameworkAndInfrastructurePackages = [
   'express',
   'class-validator',
   'class-transformer',
+  '@opentelemetry/*',
+  'prom-client',
 ];
 
 const coreLayerMessage =
@@ -59,6 +61,18 @@ export default defineConfig(
     extends: [tseslint.configs.disableTypeChecked],
     rules: {
       '@typescript-eslint/no-require-imports': 'off',
+    },
+  },
+  {
+    // k6 scripts run in k6's own runtime, not in Node.
+    files: ['load/**/*.js'],
+    languageOptions: { globals: { __ENV: 'readonly', __VU: 'readonly', __ITER: 'readonly' } },
+  },
+  {
+    // These scripts write SVG markup, where coordinates are numbers by nature.
+    files: ['scripts/readme/**/*.ts'],
+    rules: {
+      '@typescript-eslint/restrict-template-expressions': ['error', { allowNumber: true }],
     },
   },
   {

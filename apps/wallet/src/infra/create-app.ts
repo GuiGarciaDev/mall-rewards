@@ -4,6 +4,7 @@ import { remoteJwks } from '@mall/auth';
 import { configureHttpApp, setupOpenApi } from '@mall/http';
 import { type Clock, type IdGenerator, RandomIdGenerator, SystemClock } from '@mall/kernel';
 import { createLogger, type Logger, NestPinoLogger } from '@mall/logger';
+import { Metrics, useMetrics } from '@mall/observability';
 import {
   AmqpConnection,
   ConfirmPublisher,
@@ -36,6 +37,7 @@ import { RedisBalanceCache } from './redis/redis-balance-cache';
 import { WalletModule } from './wallet.module';
 
 export interface InfrastructureOverrides {
+  metrics?: Metrics;
   logger?: Logger;
   clock?: Clock;
   ids?: IdGenerator;
@@ -55,6 +57,7 @@ export async function createWalletApp(
 ): Promise<INestApplication> {
   const ids = overrides.ids ?? new RandomIdGenerator();
   const logger = overrides.logger ?? createLogger({ service: 'wallet', level: config.logLevel });
+  const metrics = overrides.metrics ?? new Metrics('wallet');
   const clock = overrides.clock ?? new SystemClock();
   const prisma = overrides.prisma ?? createPrismaClient(config.databaseUrl);
   // Commands fail at once while Redis is away instead of queueing: a miss reads the database.
@@ -112,6 +115,7 @@ export async function createWalletApp(
     }),
     { logger: new NestPinoLogger(logger) },
   );
+  useMetrics(app, metrics);
   configureHttpApp(app, { logger, idGenerator: ids, errorMapper: mapWalletError });
   setupOpenApi(app, {
     title: 'Mall Rewards — Wallet',

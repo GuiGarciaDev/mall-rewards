@@ -20,6 +20,8 @@ import {
   UpstreamUnreachableError,
 } from './errors';
 import { ForwardRequest, type ForwardingSettings } from './forward-request';
+import { RequestGuard } from './request-guard';
+import { UpstreamCalls } from './upstream-calls';
 import type { GatewayRequest, RateLimitCounter, RevocationStore } from './ports';
 
 const settings: ForwardingSettings = {
@@ -59,14 +61,11 @@ describe('ForwardRequest', () => {
   let revocations: RevocationStore;
 
   function useCase(overrides: Partial<ForwardingSettings> = {}): ForwardRequest {
+    const effective = { ...settings, ...overrides };
     return new ForwardRequest(
-      { ...settings, ...overrides },
-      tokens,
-      revocations,
-      counter,
-      upstream,
-      clock,
-      log,
+      effective.upstreamTimeoutMs,
+      new RequestGuard(tokens, revocations, counter, effective.rateLimits, log),
+      new UpstreamCalls(effective, upstream, clock),
     );
   }
 

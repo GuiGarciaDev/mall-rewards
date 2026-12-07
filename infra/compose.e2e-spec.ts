@@ -81,6 +81,7 @@ describe('local infrastructure started by npm run setup', () => {
     ['redis-identity', 'IDENTITY_REDIS_PASSWORD'],
     ['redis-gateway', 'GATEWAY_REDIS_PASSWORD'],
     ['redis-wallet', 'WALLET_REDIS_PASSWORD'],
+    ['redis-rewards', 'REWARDS_REDIS_PASSWORD'],
   ])('NFR-G25 NFR-G31: %s requires its own password', (service, variable) => {
     const anonymous = exec(service, ['redis-cli', 'PING']);
     const authenticated = exec(service, ['redis-cli', '--no-auth-warning', 'PING'], {

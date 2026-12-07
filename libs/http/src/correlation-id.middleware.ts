@@ -1,8 +1,10 @@
 import type { IdGenerator } from '@mall/kernel';
 import { type Logger, runWithCorrelationId } from '@mall/logger';
+import { trace } from '@opentelemetry/api';
 import type { NextFunction, Request, Response } from 'express';
 
 export const CORRELATION_ID_HEADER = 'x-correlation-id';
+export const CORRELATION_ID_ATTRIBUTE = 'mall.correlation_id';
 
 const ACCEPTED_CORRELATION_ID = /^[A-Za-z0-9._-]{1,128}$/;
 
@@ -15,6 +17,8 @@ export function correlationIdMiddleware(idGenerator: IdGenerator, logger: Logger
         : idGenerator.generate();
 
     response.setHeader(CORRELATION_ID_HEADER, correlationId);
+    // Searchable in Jaeger: a request's trace is found from the id the client got back.
+    trace.getActiveSpan()?.setAttribute(CORRELATION_ID_ATTRIBUTE, correlationId);
 
     runWithCorrelationId(correlationId, () => {
       const startedAt = performance.now();

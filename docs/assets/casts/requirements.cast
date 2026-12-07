@@ -1,0 +1,3 @@
+{"version":2,"width":100,"height":26,"title":"Requirement traceability","command":"npm run req:check"}
+[0.216511,"o","\n> mall-rewards@0.0.0 req:check\n> tsx scripts/requirements/check.ts\n\n"]
+[0.6950981,"o","requirements check passed: 10 phase(s), 144 test file(s)\n"]

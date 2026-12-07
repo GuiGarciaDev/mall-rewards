@@ -9,21 +9,27 @@ import {
 
 describe('application errors', () => {
   it.each([
-    [new WalletNotFoundError(), 'WalletNotFoundError', 'Wallet not found.'],
-    [new RuleNotFoundError(), 'RuleNotFoundError', 'Earning rule not found.'],
+    ['WalletNotFoundError', () => new WalletNotFoundError(), 'Wallet not found.'],
+    ['RuleNotFoundError', () => new RuleNotFoundError(), 'Earning rule not found.'],
     [
-      new RuleOverlapError(),
       'RuleOverlapError',
+      () => new RuleOverlapError(),
       'Another rule of this category is in force during part of this period.',
     ],
     [
-      new IdempotencyKeyReusedError(),
       'IdempotencyKeyReusedError',
+      () => new IdempotencyKeyReusedError(),
       'This Idempotency-Key was already used for a different adjustment.',
     ],
-    [new InvalidCursorError(), 'InvalidCursorError', 'The cursor is invalid.'],
-    [new DebitNotFoundError('r-1'), 'DebitNotFoundError', 'No debit of redemption r-1 to reverse.'],
-  ])('%s carries a stable name and message', (error, name, message) => {
+    ['InvalidCursorError', () => new InvalidCursorError(), 'The cursor is invalid.'],
+    [
+      'DebitNotFoundError',
+      () => new DebitNotFoundError('r-1'),
+      'No debit of redemption r-1 to reverse.',
+    ],
+  ])('%s carries a stable name and message', (name, build: () => Error, message) => {
+    const error = build();
+
     expect({ name: error.name, message: error.message }).toEqual({ name, message });
     expect(error).toBeInstanceOf(Error);
   });

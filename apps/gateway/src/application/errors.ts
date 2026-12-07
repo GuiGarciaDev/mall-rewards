@@ -21,6 +21,8 @@ export class RouteNotFoundError extends GatewayError {
 
 export class UnauthenticatedError extends GatewayError {}
 
+export class ForbiddenError extends GatewayError {}
+
 export class RateLimitExceededError extends GatewayError {
   constructor(readonly retryAfterSeconds: number) {
     super('Too many requests. Try again later.');

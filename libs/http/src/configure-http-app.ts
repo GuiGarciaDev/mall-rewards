@@ -16,7 +16,6 @@ export function configureHttpApp(app: INestApplication, options: HttpAppOptions)
   app.use(correlationIdMiddleware(options.idGenerator, options.logger));
   app.useGlobalPipes(createValidationPipe());
   app.useGlobalFilters(new ProblemDetailsFilter(options.logger, options.errorMapper));
-  app.enableShutdownHooks();
 }
 
 export interface OpenApiOptions {
@@ -24,6 +23,8 @@ export interface OpenApiOptions {
   description: string;
   version: string;
   path?: string;
+  /** Builds the document served on each request from the one generated from the code. */
+  patchDocument?: (document: OpenAPIObject) => Promise<OpenAPIObject>;
 }
 
 export function setupOpenApi(app: INestApplication, options: OpenApiOptions): OpenAPIObject {
@@ -35,6 +36,12 @@ export function setupOpenApi(app: INestApplication, options: OpenApiOptions): Op
     .addBearerAuth()
     .build();
   const document = SwaggerModule.createDocument(app, config);
-  SwaggerModule.setup(path, app, document, { jsonDocumentUrl: `${path}/json` });
+  const patch = options.patchDocument;
+  SwaggerModule.setup(path, app, document, {
+    jsonDocumentUrl: `${path}/json`,
+    ...(patch === undefined
+      ? {}
+      : { patchDocumentOnRequest: (_request, _response, built) => patch(built) }),
+  });
   return document;
 }

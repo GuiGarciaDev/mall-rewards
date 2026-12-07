@@ -14,6 +14,7 @@ const INFRASTRUCTURE_SERVICES = [
   'redis-identity',
   'redis-gateway',
   'redis-wallet',
+  'redis-rewards',
   'rabbitmq',
 ] as const;
 const JOBS = ['identity-migrate', 'identity-seed'] as const;
@@ -133,8 +134,12 @@ describe('application containers started by npm run setup', () => {
     expect(hostBindings('edge').map((binding) => binding.HostIp)).toEqual([
       '127.0.0.1',
       '127.0.0.1',
+      '127.0.0.1',
     ]);
     expect(hostBindings('gateway')).toEqual([]);
+    expect(hostBindings('grafana')).toEqual([]);
+    expect(hostBindings('prometheus')).toEqual([]);
+    expect(hostBindings('jaeger')).toEqual([]);
     expect(hostBindings('identity')).toEqual([]);
     expect(hostBindings('fake-sefaz')).toEqual([]);
   });
@@ -204,6 +209,22 @@ describe('application containers started by npm run setup', () => {
 
   it.each(BACKEND_ONLY)('NFR-G29: %s is only on the backend network', (service) => {
     expect(networksOf(service)).toEqual(['backend']);
+  });
+
+  it.each(['jaeger', 'prometheus'])(
+    'NFR-G29: %s is on the backend network, to reach the services, and on the telemetry one',
+    (service) => {
+      expect(networksOf(service)).toEqual(['backend', 'telemetry']);
+    },
+  );
+
+  it('NFR-G29: Grafana is on the edge network and the telemetry one, never on the backend', () => {
+    expect(networksOf('grafana')).toEqual(['edge', 'telemetry']);
+  });
+
+  it('NFR-G29: from the edge network neither Prometheus nor Jaeger resolves', () => {
+    expect(resolvesFrom('edge', 'prometheus')).toBe(false);
+    expect(resolvesFrom('edge', 'jaeger')).toBe(false);
   });
 
   it('NFR-G29: from the edge network the gateway resolves, and identity and the databases do not', () => {

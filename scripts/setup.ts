@@ -19,12 +19,17 @@ const STACK = [
   'redis-identity',
   'redis-gateway',
   'redis-wallet',
+  'redis-rewards',
   'rabbitmq',
   'fake-sefaz',
   'identity',
   'purchases',
   'wallet',
+  'rewards',
   'gateway',
+  'jaeger',
+  'prometheus',
+  'grafana',
   'edge',
 ];
 const edgeCertificatesDirectory = path.join(root, 'keys/edge');
@@ -124,6 +129,10 @@ run('build and start the stack with docker', 'docker', [
 ]);
 
 const edgePort = parseEnv(readFileSync(envFile, 'utf8'))['EDGE_HTTPS_PUBLISHED_PORT'];
+const grafanaPort = parseEnv(readFileSync(envFile, 'utf8'))['EDGE_GRAFANA_PUBLISHED_PORT'];
 process.stdout.write(
   `the stack is up at https://127.0.0.1:${String(edgePort)} (trust keys/edge/ca.crt, e.g. curl --cacert keys/edge/ca.crt)\n`,
+);
+process.stdout.write(
+  `Grafana, with the dashboards and the traces, is at https://127.0.0.1:${String(grafanaPort)}\n`,
 );

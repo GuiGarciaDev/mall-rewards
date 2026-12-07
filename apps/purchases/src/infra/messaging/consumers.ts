@@ -9,6 +9,7 @@ import {
 } from '@mall/messaging';
 import type { RecordCustomer } from '../../application/operations';
 import type { ValidateSubmission, ValidationSettings } from '../../application/validation';
+import type { ValidationOutcomes } from '../validation-metrics';
 import { CUSTOMERS_QUEUE, VALIDATION_QUEUE } from './topology';
 
 const IMMEDIATE_ATTEMPTS = 3;
@@ -38,6 +39,7 @@ export function validationConsumer(
   processed: ProcessedMessages,
   settings: ValidationSettings & { retryWindowMs: number },
   logger: MessagingLogger,
+  outcomes: ValidationOutcomes = () => undefined,
 ): AmqpConsumer {
   const processor = new MessageProcessor(
     {
@@ -49,10 +51,12 @@ export function validationConsumer(
     },
     async (envelope) => {
       const { purchaseId } = envelope.payload as PayloadOf<typeof ValidatePurchase>;
-      await validate.execute({
-        purchaseId,
-        message: { consumer: VALIDATION_QUEUE, messageId: envelope.eventId },
-      });
+      outcomes(
+        await validate.execute({
+          purchaseId,
+          message: { consumer: VALIDATION_QUEUE, messageId: envelope.eventId },
+        }),
+      );
     },
     publisher,
     logger,

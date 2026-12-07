@@ -8,6 +8,7 @@ COPY apps/gateway/package.json apps/gateway/
 COPY apps/purchases/package.json apps/purchases/
 COPY apps/fake-sefaz/package.json apps/fake-sefaz/
 COPY apps/wallet/package.json apps/wallet/
+COPY apps/rewards/package.json apps/rewards/
 COPY libs/auth/package.json libs/auth/
 COPY libs/config/package.json libs/config/
 COPY libs/contracts/package.json libs/contracts/
@@ -15,6 +16,7 @@ COPY libs/http/package.json libs/http/
 COPY libs/kernel/package.json libs/kernel/
 COPY libs/logger/package.json libs/logger/
 COPY libs/messaging/package.json libs/messaging/
+COPY libs/observability/package.json libs/observability/
 COPY libs/testing/package.json libs/testing/
 
 FROM manifests AS build
@@ -28,7 +30,7 @@ RUN npx prisma generate --config apps/purchases/prisma.config.ts \
 # See apps/identity/Dockerfile: only this service's workspaces, production dependencies, no peers.
 FROM manifests AS production-dependencies
 RUN rm libs/testing/package.json apps/identity/package.json apps/gateway/package.json \
-  apps/fake-sefaz/package.json apps/wallet/package.json \
+  apps/fake-sefaz/package.json apps/wallet/package.json apps/rewards/package.json \
   && npm pkg delete devDependencies \
   && npm install --omit=dev --legacy-peer-deps --ignore-scripts --no-audit --no-fund
 
@@ -57,6 +59,7 @@ COPY --from=build /repo/libs/http/dist libs/http/dist
 COPY --from=build /repo/libs/auth/dist libs/auth/dist
 COPY --from=build /repo/libs/contracts/dist libs/contracts/dist
 COPY --from=build /repo/libs/messaging/dist libs/messaging/dist
+COPY --from=build /repo/libs/observability/dist libs/observability/dist
 COPY --from=build /repo/apps/purchases/dist apps/purchases/dist
 USER node
 EXPOSE 3002

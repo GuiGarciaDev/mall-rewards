@@ -103,7 +103,7 @@ export interface TokenFactory {
   jwks: { keys: object[] };
   sign(
     userId: string,
-    options?: { expiresInSeconds?: number; issuedAt?: Date; sessionId?: string },
+    options?: { expiresInSeconds?: number; issuedAt?: Date; sessionId?: string; role?: string },
   ): Promise<string>;
 }
 
@@ -115,7 +115,7 @@ export async function createTokenFactory(kid = 'test-key'): Promise<TokenFactory
     sign: (userId, options = {}) => {
       const issuedAt = Math.floor((options.issuedAt ?? new Date()).getTime() / 1000);
       return new SignJWT({
-        role: 'CUSTOMER',
+        role: options.role ?? 'CUSTOMER',
         ...(options.sessionId === undefined ? {} : { sid: options.sessionId }),
       })
         .setProtectedHeader({ alg: 'RS256', kid })

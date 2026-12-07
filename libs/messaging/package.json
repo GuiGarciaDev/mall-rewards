@@ -15,7 +15,9 @@
     "@mall/contracts": "^0.0.0",
     "@mall/kernel": "^0.0.0",
     "@mall/logger": "^0.0.0",
-    "amqplib": "^2.4.3"
+    "@opentelemetry/api": "^1.10.0",
+    "amqplib": "^2.4.3",
+    "mongodb": "~7.9.1"
   },
   "devDependencies": {
     "@mall/testing": "^0.0.0",
