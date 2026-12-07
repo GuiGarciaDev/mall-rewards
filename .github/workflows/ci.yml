@@ -49,7 +49,11 @@ jobs:
           node-version-file: .nvmrc
           cache: npm
       - run: npm ci
+      # Built once here, with its output in the log, instead of by each suite that starts it.
+      - run: docker build -f apps/fake-sefaz/Dockerfile -t mall-rewards/fake-sefaz:ci .
       - run: npm run test:int
+        env:
+          FAKE_SEFAZ_IMAGE: mall-rewards/fake-sefaz:ci
 
   e2e:
     name: End-to-end tests
