@@ -17,6 +17,7 @@ module.exports = createJestConfig('unit', {
     '!scripts/rotate-identity-key.ts',
     '!scripts/requirements/check.ts',
     '!scripts/mutation/changed.ts',
+    '!scripts/readme/{record,assets,screenshot}.ts',
     '!apps/fake-sefaz/src/generate-invoice-key.ts',
     '!apps/*/src/seed.ts',
     '!apps/*/src/migrate.ts',

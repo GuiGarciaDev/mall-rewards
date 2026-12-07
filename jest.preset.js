@@ -22,8 +22,13 @@ function createJestConfig(kind, overrides = {}) {
     rootDir: __dirname,
     testEnvironment: 'node',
     testMatch: [`**/*.${suffix}.ts`],
-    testPathIgnorePatterns: ['/node_modules/', '/dist/', '/__fixtures__/'],
-    modulePathIgnorePatterns: ['<rootDir>/.stryker-tmp/', '<rootDir>/reports/', '/dist/'],
+    testPathIgnorePatterns: ['/node_modules/', '/dist/', '/__fixtures__/', '<rootDir>/.claude/'],
+    modulePathIgnorePatterns: [
+      '<rootDir>/.stryker-tmp/',
+      '<rootDir>/reports/',
+      '<rootDir>/.claude/',
+      '/dist/',
+    ],
     moduleFileExtensions: ['ts', 'js', 'json'],
     transform: { '^.+\\.ts$': swcTransform },
     moduleNameMapper: {
